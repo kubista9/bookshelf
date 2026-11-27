@@ -202,8 +202,15 @@ CHROME_PATHS = [
 
 
 def _chrome() -> str:
-    for p in CHROME_PATHS:
+    win = [os.path.join(base, rel)
+           for var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if (base := os.environ.get(var))
+           for rel in (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe")]
+    for p in CHROME_PATHS + win:
         if os.path.exists(p):
+            return p
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+                 "microsoft-edge", "chrome", "msedge"):
+        if p := shutil.which(name):
             return p
     raise RuntimeError("EPUB to PDF needs Google Chrome (or Chromium/Edge) installed")
 

@@ -21,7 +21,7 @@ LOCK = threading.RLock()
 CACHE = {}
 BOOT = str(time.time())  # changes on every (re)start, so open pages reload themselves
 HTTPD = None
-STATE = {"demo": False, "real_reader_plugged": False, "boot": BOOT, "progress": None, "version": 0, "connected": False, "busy": None, "last_sync": None, "message": "", "missing": []}
+STATE = {"demo": False, "real_reader_plugged": False, "boot": BOOT, "progress": None, "version": 0, "reader": "", "connected": False, "busy": None, "last_sync": None, "message": "", "missing": []}
 
 
 def missing_parts() -> list[str]:
@@ -110,7 +110,7 @@ def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = Fa
                          + (f" {len(r['errors'])} failed: {r['errors'][0]}" if r.get("errors") else ""))
                 elif r.get("errors"):
                     bump("Problem: " + "; ".join(r["errors"]))
-            STATE["last_sync"] = time.strftime("%-d %b %Y, %H:%M")
+            STATE["last_sync"] = time.strftime("%d %b %Y, %H:%M").lstrip("0")
         except Exception as e:
             bump(f"Problem with the book reader: {e}")
         finally:
@@ -119,8 +119,8 @@ def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = Fa
             bump()
 
 
-def eject(reader: str) -> tuple[int, dict]:
-    """Safely eject the book reader (like the eject button in Finder)."""
+def eject() -> tuple[int, dict]:
+    """Safely eject the book reader (like the eject button in the file manager)."""
     import os
     import subprocess
     import sys
@@ -128,14 +128,41 @@ def eject(reader: str) -> tuple[int, dict]:
         return 409, {"error": "Wait until bookshelf has finished with the book reader"}
     if not STATE["connected"]:
         return 409, {"error": "No book reader connected"}
+    reader = STATE["reader"]
     if not os.path.ismount(reader):
         return 409, {"error": "This is a folder, not a plugged-in book reader (demo mode) – nothing to eject"}
+    err = ""
     with LOCK:  # never eject in the middle of copying
-        cmd = ["diskutil", "eject", reader] if sys.platform == "darwin" else ["umount", reader]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    if r.returncode != 0:
-        return 500, {"error": "Couldn't eject: " + (r.stderr or r.stdout).strip()
-                     + " (close any Finder window or app using the book reader and try again)"}
+        try:
+            if sys.platform == "darwin":
+                cmds = [["diskutil", "eject", reader]]
+            elif sys.platform == "win32":
+                drive = os.path.splitdrive(reader)[0]
+                cmds = [["powershell", "-NoProfile", "-Command",
+                         f"(New-Object -ComObject Shell.Application).Namespace(17).ParseName('{drive}').InvokeVerb('Eject')"]]
+            else:
+                cmds = [["gio", "mount", "-e", reader], ["umount", reader]]
+            for cmd in cmds:
+                try:
+                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+                except FileNotFoundError as e:  # e.g. no gio on this system: try the next command
+                    err = str(e)
+                    continue
+                err = (r.stderr or r.stdout).strip()
+                if r.returncode == 0:
+                    err = ""
+                    break
+            if sys.platform == "win32" and not err:  # the verb returns before the drive is gone
+                for _ in range(20):
+                    if not (Path(reader) / ".kobo").exists():
+                        break
+                    time.sleep(0.5)
+                else:
+                    err = "the book reader is still connected"
+        except subprocess.TimeoutExpired:
+            err = "it took too long"
+    if err:
+        return 500, {"error": f"Couldn't eject: {err} (close any window or app using the book reader and try again)"}
     STATE["connected"] = False
     bump("Book reader ejected – you can unplug it. Open My Books on it to see the new covers.")
     return 200, {"ejected": True}
@@ -186,35 +213,41 @@ def switch_demo(on: bool):
         os.execv(sys.executable, [sys.executable, "-m", "bookshelf"] + args)
 
 
-def watch_reader(lib: core.Library, reader: str):
+def watch_reader(lib: core.Library, auto: bool):
     """Background: notice when the book reader is plugged in or out. The book reader is read only when it is
     plugged in, not again after bookshelf restarts itself for an update."""
     import os
     first = True
     while True:
         if STATE["demo"]:
-            real = Path("/Volumes/KOBOeReader/.kobo").exists()
+            real = core.find_reader() is not None
             if real != STATE["real_reader_plugged"]:
                 STATE["real_reader_plugged"] = real
                 bump()
-        connected = (Path(reader) / ".kobo").exists()
+        if auto:
+            found = core.find_reader()
+            if found:
+                STATE["reader"] = found  # the drive letter can change between plug-ins
+            connected = found is not None
+        else:
+            connected = (Path(STATE["reader"]) / ".kobo").exists()
         if connected != STATE["connected"]:
             STATE["connected"] = connected
             bump()
             if connected and first and os.environ.get("BOOKSHELF_RESTARTED") and lib.books:
                 at = (lib.data.get("last_import") or {}).get("at")
                 if at:
-                    STATE["last_sync"] = time.strftime("%-d %b %Y, %H:%M", time.strptime(at, "%Y-%m-%dT%H:%M:%S"))
+                    STATE["last_sync"] = time.strftime("%d %b %Y, %H:%M", time.strptime(at, "%Y-%m-%dT%H:%M:%S")).lstrip("0")
             elif connected:
                 STATE["busy"] = "Reading your book reader…"
                 bump()
-                time.sleep(2)  # let macOS finish mounting
-                sync_now(lib, reader, full_import=True)
+                time.sleep(2)  # let the system finish mounting
+                sync_now(lib, STATE["reader"], full_import=True)
         first = False
         time.sleep(3)
 
 
-def make_handler(lib: core.Library, reader: str):
+def make_handler(lib: core.Library):
     class H(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -236,7 +269,7 @@ def make_handler(lib: core.Library, reader: str):
             if u.path == "/":
                 return self._send(200, UI, "text/html; charset=utf-8")
             if u.path == "/api/status":
-                return self._send(200, {**STATE, "reader": reader})
+                return self._send(200, {**STATE})
             if u.path == "/api/books":
                 # while the book reader is being read, answer at once with the last list (keeps progress visible)
                 if LOCK.acquire(timeout=0.3):
@@ -248,7 +281,7 @@ def make_handler(lib: core.Library, reader: str):
                     CACHE["books"] = books
                 else:
                     books = CACHE.get("books", [])
-                return self._send(200, {"books": books, **STATE, "reader": reader})
+                return self._send(200, {"books": books, **STATE})
             m = re.fullmatch(r"/api/books/(\w+)/lookup", u.path)
             if m and m.group(1) in lib.books:
                 b = lib.books[m.group(1)]
@@ -280,7 +313,7 @@ def make_handler(lib: core.Library, reader: str):
                 name = urllib.parse.unquote(self.headers.get("X-Filename") or "book")
                 try:
                     with LOCK:
-                        bid = lib.add_book(name, raw, Path(reader))
+                        bid = lib.add_book(name, raw, Path(STATE["reader"]))
                         STATE["message"] = ""
                         bump()
                 except Exception as e:
@@ -345,7 +378,7 @@ def make_handler(lib: core.Library, reader: str):
                 threading.Thread(target=switch_demo, args=(on,), daemon=True).start()
                 return self._send(200, {"switching": True})
             if urllib.parse.urlparse(self.path).path == "/api/eject":
-                return self._send(*eject(reader))
+                return self._send(*eject())
             if urllib.parse.urlparse(self.path).path == "/api/reset":
                 if STATE["connected"]:
                     return self._send(409, {"error": "Eject the book reader first"})
@@ -361,7 +394,7 @@ def make_handler(lib: core.Library, reader: str):
             if urllib.parse.urlparse(self.path).path == "/api/sync":
                 if not STATE["connected"]:
                     return self._send(409, {"error": "Plug in the book reader first"})
-                threading.Thread(target=sync_now, args=(lib, reader, False, True), daemon=True).start()
+                threading.Thread(target=sync_now, args=(lib, STATE["reader"], False, True), daemon=True).start()
                 return self._send(200, {"started": True})
             m = re.fullmatch(r"/api/books/(\w+)/convert", urllib.parse.urlparse(self.path).path)
             if m and m.group(1) in lib.books:
@@ -456,7 +489,8 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
             if open_browser:
                 webbrowser.open(url)
             return
-    reader = reader or "/Volumes/KOBOeReader"
+    auto = reader is None
+    STATE["reader"] = reader or core.find_reader() or ""
     STATE["missing"] = missing_parts()
     tried_key = ",".join(STATE["missing"])
     if STATE["missing"] and os.environ.get("BOOKSHELF_TRIED_INSTALL") != tried_key:  # try once per missing set
@@ -473,9 +507,9 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
     if STATE["missing"]:
         print("Missing:", ", ".join(STATE["missing"]), "- run: python3 -m pip install --user -r requirements.txt")
     lib.auto_mark()  # also without the book reader: earlier fixes and hard-to-read covers show up under New cover
-    threading.Thread(target=watch_reader, args=(lib, reader), daemon=True).start()
+    threading.Thread(target=watch_reader, args=(lib, auto), daemon=True).start()
     global HTTPD
-    httpd = HTTPD = ThreadingHTTPServer(("127.0.0.1", port), make_handler(lib, reader))
+    httpd = HTTPD = ThreadingHTTPServer(("127.0.0.1", port), make_handler(lib))
     threading.Thread(target=watch_code, args=(httpd,), daemon=True).start()
     print(f"bookshelf running at {url}  (Ctrl+C to stop; it restarts by itself when the code changes)")
     if open_browser:

@@ -6,6 +6,7 @@ workspace folder (default: ./library).
 from __future__ import annotations
 
 import csv
+import glob
 import hashlib
 import io
 import json
@@ -14,6 +15,7 @@ import posixpath
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import unicodedata
 import urllib.parse
@@ -438,13 +440,42 @@ def content_id(rel: str) -> str:
     return unicodedata.normalize("NFC", "file:///mnt/onboard/" + rel.replace(os.sep, "/"))
 
 
+LINUX_MOUNTS = ("/media/*/KOBOeReader", "/run/media/*/KOBOeReader", "/media/KOBOeReader")
+
+
+def find_reader() -> str | None:
+    """Mount path of a plugged-in book reader, or None."""
+    found = None
+    if sys.platform == "darwin":
+        found = "/Volumes/KOBOeReader"
+    elif sys.platform == "win32":
+        import ctypes
+        k = ctypes.windll.kernel32
+        old = k.SetErrorMode(1)  # no "no disk" pop-ups for empty card readers
+        try:
+            mask = k.GetLogicalDrives()
+            for i in range(26):
+                if mask >> i & 1:
+                    root = f"{chr(65 + i)}:\\"
+                    label = ctypes.create_unicode_buffer(261)
+                    if k.GetVolumeInformationW(root, label, 261, None, None, None, None, 0) \
+                            and label.value.lower() == "koboereader":
+                        found = root
+                        break
+        finally:
+            k.SetErrorMode(old)
+    else:
+        found = next(iter(sorted(m for p in LINUX_MOUNTS for m in glob.glob(p))), None)
+    return found if found and os.path.isdir(os.path.join(found, ".kobo")) else None
+
+
 def find_books(reader: Path) -> list[str]:
     out = []
     for dirpath, dirnames, filenames in os.walk(reader):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for f in filenames:
             if f.lower().endswith(BOOK_EXTS) and not f.startswith("."):
-                out.append(os.path.relpath(os.path.join(dirpath, f), reader))
+                out.append(os.path.relpath(os.path.join(dirpath, f), reader).replace(os.sep, "/"))
     return sorted(out)
 
 
@@ -574,7 +605,7 @@ class Library:
         new = str(self.ws)
         if old and old != new:
             def fix(v):
-                if isinstance(v, str) and v.startswith(old + "/"):
+                if isinstance(v, str) and v.startswith((old + "/", old + "\\")):
                     return new + v[len(old):]
                 if isinstance(v, dict):
                     return {k: fix(x) for k, x in v.items()}
@@ -1530,9 +1561,9 @@ def download_image(url: str) -> tuple[bytes, str]:
 # --------------------------------------------------------------------------- Text cover
 
 FONT_CANDIDATES = {
-    True: ["/System/Library/Fonts/Supplemental/Georgia Bold.ttf", "/Library/Fonts/Georgia Bold.ttf",
+    True: ["/System/Library/Fonts/Supplemental/Georgia Bold.ttf", "/Library/Fonts/Georgia Bold.ttf", r"C:\Windows\Fonts\georgiab.ttf",
            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
-    False: ["/System/Library/Fonts/Supplemental/Georgia.ttf", "/Library/Fonts/Georgia.ttf",
+    False: ["/System/Library/Fonts/Supplemental/Georgia.ttf", "/Library/Fonts/Georgia.ttf", r"C:\Windows\Fonts\georgia.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
 }
 

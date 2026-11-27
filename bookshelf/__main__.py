@@ -1,7 +1,7 @@
 """bookshelf - a tiny local "Calibre" proof of concept for a book reader.
 
 Usage:
-  python3 -m bookshelf import  [--reader /Volumes/KOBOeReader]   # back up reading DB + copy books (read-only on the book reader)
+  python3 -m bookshelf import  [--reader PATH]                  # back up reading DB + copy books (read-only on the book reader)
   python3 -m bookshelf report                                   # list books, reading state, missing covers
   python3 -m bookshelf autofix [--offline] [--only pdf|epub]    # cover for books without one (or a tiny one)
   python3 -m bookshelf build   [--only pdf|epub]               # write fixed books to library/out/
@@ -19,14 +19,12 @@ from pathlib import Path
 from . import core
 from .server import autofix, serve
 
-DEFAULT_READER = "/Volumes/KOBOeReader"
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="bookshelf", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["import", "report", "autofix", "build", "export", "serve", "enrich", "flagged"])
-    ap.add_argument("--reader", "--kobo", dest="reader", default=DEFAULT_READER, help="where the book reader is mounted (--kobo also works)")
+    ap.add_argument("--reader", "--kobo", dest="reader", default=None, help="where the book reader is mounted; found automatically if not given (--kobo also works)")
     ap.add_argument("--library", default="library")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--offline", action="store_true", help="autofix: text covers only, no internet")
@@ -38,9 +36,10 @@ def main(argv=None):
     lib = core.Library(Path(a.library))
 
     if a.command == "import":
-        if not Path(a.reader).is_dir():
-            sys.exit(f"Book reader not found at {a.reader}. Plug it in, tap Connect, or pass --reader PATH.")
-        r = lib.import_from_reader(Path(a.reader))
+        reader = a.reader or core.find_reader()
+        if not reader or not Path(reader).is_dir():
+            sys.exit("Book reader not found. Plug it in, tap Connect, or pass --reader PATH.")
+        r = lib.import_from_reader(Path(reader))
         print(f"{r['books']} books on the book reader ({r['pdf']} PDF; {r['added']} new, {r['updated']} refreshed).")
         print(f"Reading database backed up to: {r['db_backup'] or 'NOT FOUND (no .kobo/KoboReader.sqlite)'}")
         print("Nothing on the book reader was changed.")
