@@ -28,8 +28,10 @@ books the book reader can't open. Runs on your own computer: Python 3 + a local 
 - **With Claude Code:** open the project and ask Claude to "start bookshelf" (the skill in
   `.claude/skills/bookshelf` runs `./scripts/start.sh`).
 - **In VS Code:** open the folder; bookshelf starts by itself (allow automatic tasks once).
-- **Finder:** double-click `Start bookshelf.command`.
-- **Terminal:** `./scripts/start.sh` (stop with `./scripts/stop.sh`).
+- **macOS Finder:** double-click `Start bookshelf.command`.
+- **Windows:** double-click `Start bookshelf.bat` (needs Python 3 from python.org).
+- **Linux:** `./scripts/start.sh` (opens the browser with xdg-open), or `./Start bookshelf.command` from a terminal.
+- **Terminal (macOS, Linux):** `./scripts/start.sh` (stop with `./scripts/stop.sh`).
 
 Then open http://127.0.0.1:8765 and plug in your book reader.
 
@@ -50,14 +52,23 @@ public-domain classics with proper covers. Download the **Kobo** file (`.kepub.e
 onto your book reader, or ask Claude to "find a free book" (see the skill). Every run starts
 fresh and your real library is not touched. Licences: `demo/LICENSES.md`.
 
-## Setup (macOS)
+## Setup
+
+macOS and Linux:
 
 ```bash
 cd bookshelf
 python3 -m pip install --user -r requirements.txt
 ```
 
-The start scripts install missing helpers by themselves.
+Windows:
+
+```bat
+cd bookshelf
+py -m pip install --user -r requirements.txt
+```
+
+The start scripts install missing helpers by themselves on every system.
 
 ## Command line
 
@@ -72,8 +83,12 @@ Run `python3 -m bookshelf --help` for all commands.
 
 ## Limits
 
-- macOS only for now (the book reader is found at `/Volumes/KOBOeReader`; Eject uses `diskutil`).
-- EPUB → PDF needs Google Chrome installed. PDF → EPUB keeps the text only, and refuses scanned PDFs.
+- Windows and Linux support is new and has been tested less than macOS. Linux was checked with a fake
+  book reader; Windows has not been tested on a real PC yet.
+- The book reader is found by itself: macOS `/Volumes/KOBOeReader`; Linux `/media/<user>/KOBOeReader`,
+  `/run/media/<user>/KOBOeReader` or `/media/KOBOeReader`; Windows the drive labelled `KOBOeReader`.
+  `--reader PATH` overrides this.
+- EPUB → PDF needs Google Chrome, Chromium or Microsoft Edge installed. PDF → EPUB keeps the text only, and refuses scanned PDFs.
 - Online cover search can pick the wrong edition. You always confirm a cover before it is used.
 - `tests/make_mock_reader.py` builds a fake book reader for testing: `python3 tests/make_mock_reader.py /tmp/mockreader`.
 

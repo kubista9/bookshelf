@@ -18,6 +18,7 @@ Run from the project root:
 
 It stops an older bookshelf, installs the helpers once (Pillow, pypdf, mobi), starts bookshelf in the
 background, waits until it answers and opens the browser. Tell the user the URL.
+On Windows the user double-clicks `Start bookshelf.bat` instead (needs Python 3 from python.org).
 If it fails, show the last lines it prints (the log is `$TMPDIR/bookshelf.log`).
 
 Stop it with `./scripts/stop.sh`. Code changes restart it by itself and the open page reloads,
@@ -26,7 +27,9 @@ so after editing bookshelf you do not need to restart it.
 ## What the user does in the page
 
 1. Plug in the book reader and tap **Connect**. bookshelf reads it automatically (read-only). The book reader
-   shows up at `/Volumes/KOBOeReader` on macOS.
+   shows up at `/Volumes/KOBOeReader` on macOS; on Linux at `/media/<user>/KOBOeReader`,
+   `/run/media/<user>/KOBOeReader` or `/media/KOBOeReader`; on Windows as the drive labelled `KOBOeReader`.
+   `--reader PATH` overrides this.
 2. Click a book, then choose a new cover: **Generate**, **Search** (Open Library / Google Books)
    or **Upload** (file, drag and drop, or paste a screenshot). **Original** undoes the choice.
    **Convert** makes a copy in another format (MOBI/AZW3 → EPUB, EPUB → KEPUB or PDF, PDF → EPUB).
@@ -52,7 +55,7 @@ good covers. When the user wants more books, or asks for a free book, offer this
 3. On the book's page, take the download link that ends in `.kepub.epub` (the book reader version).
    Download only that one file, to `~/Downloads`, and name it `<Title> (<Author>).kepub.epub`.
 4. Ask before copying it onto the book reader. If the user agrees and the book reader is connected, copy it to
-   the root of `/Volumes/KOBOeReader/`, never over an existing file. Tell the user to click
+   the root of the book reader (macOS `/Volumes/KOBOeReader/`; see above for Linux/Windows), never over an existing file. Tell the user to click
    **Eject** in bookshelf; the book reader imports the book when it is unplugged, and bookshelf shows it
    the next time the book reader is plugged in.
 
@@ -65,15 +68,15 @@ Only books from Standard Ebooks or with a clearly free licence; never fetch book
 - Never write to the book reader unless the user asked for that change. Reading it is fine.
 - Never delete files on the book reader or in `library/originals` without asking.
 - Check results from the book reader's own saved thumbnails
-  (`/Volumes/KOBOeReader/.kobo-images/*/*/<ImageId> - N3_LIBRARY_FULL.parsed`, plain JPEG files),
+  (`.kobo-images/*/*/<ImageId> - N3_LIBRARY_FULL.parsed` in the root of the book reader, plain JPEG files),
   not only from the book files. The book reader draws a sideloaded EPUB's thumbnail from the book's
   first page and a PDF's from page 1.
 - Keep the book's path on the book reader the same: reading progress and highlights are linked to it.
 - While bookshelf runs, don't edit `library/library.json` from another process; it would be
   overwritten.
 
-## If the shell can't reach the user's Mac
+## If the shell can't reach the user's computer
 
 In a remote or sandboxed session, a server you start is not reachable from the user's browser.
 Ask the user to open the project folder in VS Code (it starts bookshelf automatically) or to
-double-click `Start bookshelf.command`.
+double-click `Start bookshelf.command` (macOS) or `Start bookshelf.bat` (Windows).
