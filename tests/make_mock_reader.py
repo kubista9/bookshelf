@@ -1,4 +1,3 @@
-"""Create a fake Kobo drive (EPUBs + KoboReader.sqlite) for testing."""
 import io
 import sqlite3
 import sys
@@ -50,7 +49,7 @@ def epub(path, version, title, author, cover_mode):
             z.writestr("OEBPS/cover.jpg", buf.getvalue())
 
 
-BOOKS = [  # path, version, title, author, cover, status, percent
+BOOKS = [
     ("Moby Dick - Herman Melville.epub", "3.0", "Moby Dick", "Herman Melville", "epub3", 1, 34),
     ("Books/Pride and Prejudice.epub", "2.0", "Pride and Prejudice", "Jane Austen", "epub2", 0, 0),
     ("Walden.epub", "2.0", "Walden", "Henry David Thoreau", None, 2, 100),
@@ -99,6 +98,7 @@ def main(root):
         epub(root / rel, v, t, a, c)
     for rel, title, *_ in PDFS:
         pdf(root / rel, title=title)
+    (root / "Old Kindle Book (Some Author).mobi").write_bytes(b"BOOKMOBI-mock")
     (root / ".kobo").mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(root / ".kobo" / "KoboReader.sqlite")
     con.executescript("""
