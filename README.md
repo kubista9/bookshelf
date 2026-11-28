@@ -90,11 +90,11 @@ Run `python3 -m bookshelf --help` for all commands.
   `--reader PATH` overrides this.
 - EPUB → PDF needs Google Chrome, Chromium or Microsoft Edge installed. PDF → EPUB keeps the text only, and refuses scanned PDFs.
 - Online cover search can pick the wrong edition. You always confirm a cover before it is used.
-- `tests/make_mock_reader.py` builds a fake book reader for testing: `python3 tests/make_mock_reader.py /tmp/mockreader`.
 - Cover search (Open Library and Google Books) finds the right cover about 8 times out of 10 in my tests.
   It misses when the title is messy (taken from the file name), when a summary or study guide has the
   same title, or when the book isn't in those catalogs. Then use **Upload** (drop or paste an image)
   or **Generate**. You always see a cover before it is used.
+- `tests/make_mock_reader.py` builds a fake book reader for testing: `python3 tests/make_mock_reader.py /tmp/mockreader`.
 
 ## License
 
