@@ -16,7 +16,7 @@ Run from the project root:
 ./scripts/start.sh
 ```
 
-It stops an older bookshelf, installs the helpers once (Pillow, pypdf, mobi), starts bookshelf in the
+It stops an older bookshelf, installs the helpers once (Pillow, pypdf), starts bookshelf in the
 background, waits until it answers and opens the browser. Tell the user the URL.
 On Windows the user double-clicks `Start bookshelf.bat` instead (needs Python 3 from python.org).
 If it fails, show the last lines it prints (the log is `$TMPDIR/bookshelf.log`).
@@ -32,8 +32,8 @@ so after editing bookshelf you do not need to restart it.
    `--reader PATH` overrides this.
 2. Click a book, then choose a new cover: **Generate**, **Search** (Open Library / Google Books)
    or **Upload** (file, drag and drop, or paste a screenshot). **Original** undoes the choice.
-   **Convert** makes a copy in another format (MOBI/AZW3 → EPUB, EPUB → KEPUB or PDF, PDF → EPUB).
-   Nothing is copied to the book reader yet.
+   **Convert** makes a copy in another format (EPUB → PDF, PDF → EPUB, experimental).
+   Nothing is copied to the book reader yet. MOBI/AZW3 books already on the book reader show in red; you can only delete them.
 3. Click **Apply to book reader (n)** at the top to copy the changes (originals are backed up first,
    every copy is checked byte for byte).
 4. Click **Eject**, unplug the book reader and open My Books on it: the book reader only redraws covers then.

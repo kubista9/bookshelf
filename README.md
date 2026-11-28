@@ -9,7 +9,8 @@ books the book reader can't open. Runs on your own computer: Python 3 + a local 
 - **EPUB**: a cover page is put first in the book, because that page is what the book reader shows.
 - **PDF**: a book reader always shows page 1 of a PDF, so a cover page is added as page 1. All other
   pages move back by one; the table of contents is adjusted.
-- **Convert**: MOBI/AZW3 → EPUB, EPUB → KEPUB, EPUB → PDF, PDF → EPUB (experimental, text only).
+- **Convert**: EPUB → PDF, PDF → EPUB (experimental, text only).
+- MOBI/AZW3 books already on the book reader show in red; you can only delete them. Standard Ebooks `.kepub.epub` downloads stay as they are (they are EPUBs).
 - **Eject** the book reader from the page when you're done.
 
 ## Safety model
@@ -91,6 +92,10 @@ Run `python3 -m bookshelf --help` for all commands.
 - EPUB → PDF needs Google Chrome, Chromium or Microsoft Edge installed. PDF → EPUB keeps the text only, and refuses scanned PDFs.
 - Online cover search can pick the wrong edition. You always confirm a cover before it is used.
 - `tests/make_mock_reader.py` builds a fake book reader for testing: `python3 tests/make_mock_reader.py /tmp/mockreader`.
+- Cover search (Open Library and Google Books) finds the right cover about 8 times out of 10 in my tests.
+  It misses when the title is messy (taken from the file name), when a summary or study guide has the
+  same title, or when the book isn't in those catalogs. Then use **Upload** (drop or paste an image)
+  or **Generate**. You always see a cover before it is used.
 
 ## License
 
