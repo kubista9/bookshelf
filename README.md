@@ -28,7 +28,6 @@ books the book reader can't open. Runs on your own computer: Python 3 + a local 
 
 - **With Claude Code:** open the project and ask Claude to "start bookshelf" (the skill in
   `.claude/skills/bookshelf` runs `./scripts/start.sh`).
-- **In VS Code:** open the folder; bookshelf starts by itself (allow automatic tasks once).
 - **macOS Finder:** double-click `Start bookshelf.command`.
 - **Windows:** double-click `Start bookshelf.bat` (needs Python 3 from python.org).
 - **Linux:** `./scripts/start.sh` (opens the browser with xdg-open), or `./Start bookshelf.command` from a terminal.

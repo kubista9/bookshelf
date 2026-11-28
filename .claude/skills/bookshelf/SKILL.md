@@ -78,5 +78,4 @@ Only books from Standard Ebooks or with a clearly free licence; never fetch book
 ## If the shell can't reach the user's computer
 
 In a remote or sandboxed session, a server you start is not reachable from the user's browser.
-Ask the user to open the project folder in VS Code (it starts bookshelf automatically) or to
-double-click `Start bookshelf.command` (macOS) or `Start bookshelf.bat` (Windows).
+Ask the user to double-click `Start bookshelf.command` (macOS) or `Start bookshelf.bat` (Windows).
