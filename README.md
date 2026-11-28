@@ -1,4 +1,4 @@
-# bookshelf — a small local library for your book reader (Kobo e-readers for now)
+# bookshelf - a small local library for your book reader (Kobo e-readers for now)
 
 Fixes missing covers on sideloaded books **without losing your reading history**, and converts
 books the book reader can't open. Runs on your own computer: Python 3 + a local web page.
