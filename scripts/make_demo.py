@@ -1,14 +1,3 @@
-"""Build demo/KOBOeReader: a fake book reader with real, freely licensed programming books.
-
-    python3 scripts/make_demo.py            # needs demo/books/*.epub|pdf (see demo/LICENSES.md)
-
-It creates the files a book reader has (books, .kobo/KoboReader.sqlite, .kobo-images thumbnails) and a
-shelf of unread books, so bookshelf can be tried without a book reader:
-
-  * Pro Git (EPUB, has a cover)
-  * Structure and Interpretation of Computer Programs (PDF, small picture on a white page)
-  * Eloquent JavaScript (EPUB) and Think Python (PDF), if their files are in demo/books
-"""
 from __future__ import annotations
 
 import io
@@ -25,9 +14,9 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent
 BOOKS = ROOT / "demo" / "books"
 READER = ROOT / "demo" / "KOBOeReader"
-THUMBS = ROOT / "demo" / "thumbs"  # saved thumbnails, so the demo also builds on Macs without pdftoppm
+THUMBS = ROOT / "demo" / "thumbs"
 
-SHELF = [  # file on the demo Kobo, source, title, author, read status, percent
+SHELF = [
     ("Pro Git (Scott Chacon, Ben Straub).epub", "progit.epub", "Pro Git", "Scott Chacon, Ben Straub", 0, 0),
     ("Structure and Interpretation of Computer Programs (Abelson, Sussman).pdf", "sicp.pdf",
      "Structure and Interpretation of Computer Programs", "Harold Abelson, Gerald Jay Sussman", 0, 0),
