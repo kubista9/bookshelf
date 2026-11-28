@@ -1,8 +1,3 @@
-"""Local web page for bookshelf (http://127.0.0.1:8765). Standard library only.
-
-The page always shows covers as the book reader shows them. When the book reader is plugged in, bookshelf reads it
-automatically (read-only) and copies any cover changes you made, so there is nothing to import or send.
-"""
 from __future__ import annotations
 
 import json
@@ -24,14 +19,14 @@ UI_FILES = {
 }
 LOCK = threading.RLock()
 CACHE = {}
-BOOT = str(time.time())  # changes on every (re)start, so open pages reload themselves
+BOOT = str(time.time())
 HTTPD = None
 STATE = {"demo": False, "real_reader_plugged": False, "boot": BOOT, "progress": None, "version": 0, "reader": "", "connected": False, "busy": None, "last_sync": None, "message": "", "missing": []}
 
 
 def missing_parts() -> list[str]:
     out = []
-    for mod, name in (("PIL", "Pillow"), ("pypdf", "pypdf"), ("mobi", "mobi")):
+    for mod, name in (("PIL", "Pillow"), ("pypdf", "pypdf")):
         try:
             __import__(mod)
         except ImportError:
@@ -80,20 +75,18 @@ def book_view(lib: core.Library, b: dict) -> dict:
         "cover_pending": lib.cover_pending(bid),
         "cover_source": b.get("cover_source"),
         "convert_targets": [{"to": t, "label": conv.LABELS[t], "experimental": (b.get("format"), t) in conv.EXPERIMENTAL}
-                            for t in conv.targets_for(b.get("format", "epub"), b["device_path"])],
+                            for t in conv.TARGETS.get(b.get("format", "epub"), [])],
         "conversions": [{"to": t, "label": conv.LABELS[t], "on_reader": bool(c.get("sent")), "file": c.get("file")}
                         for t, c in (b.get("conversions") or {}).items()],
         "problem": b.get("error"),
         "delete": bool(b.get("delete")),
         "new_book": bool(b.get("new_book")),
         "new_book_pending": lib.new_book_pending(bid),
-        "from_mobi": bool((b.get("new_book") or {}).get("from_mobi")),
         "info": info_view(b),
     }
 
 
 def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = False):
-    """Read the book reader (read-only). Copy cover changes only when you clicked Apply (apply=True)."""
     with LOCK:
         STATE["busy"] = "Reading your book reader…"
         bump()
@@ -125,7 +118,6 @@ def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = Fa
 
 
 def eject() -> tuple[int, dict]:
-    """Safely eject the book reader (like the eject button in the file manager)."""
     import os
     import subprocess
     import sys
@@ -137,7 +129,7 @@ def eject() -> tuple[int, dict]:
     if not os.path.ismount(reader):
         return 409, {"error": "This is a folder, not a plugged-in book reader (demo mode) – nothing to eject"}
     err = ""
-    with LOCK:  # never eject in the middle of copying
+    with LOCK:
         try:
             if sys.platform == "darwin":
                 cmds = [["diskutil", "eject", reader]]
@@ -150,14 +142,14 @@ def eject() -> tuple[int, dict]:
             for cmd in cmds:
                 try:
                     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-                except FileNotFoundError as e:  # e.g. no gio on this system: try the next command
+                except FileNotFoundError as e:
                     err = str(e)
                     continue
                 err = (r.stderr or r.stdout).strip()
                 if r.returncode == 0:
                     err = ""
                     break
-            if sys.platform == "win32" and not err:  # the verb returns before the drive is gone
+            if sys.platform == "win32" and not err:
                 for _ in range(20):
                     if not (Path(reader) / ".kobo").exists():
                         break
@@ -174,8 +166,6 @@ def eject() -> tuple[int, dict]:
 
 
 def switch_demo(on: bool):
-    """Swap between your real book reader and a pretend book reader with the free sample books in demo/.
-    bookshelf restarts itself with the other Kobo and library; your real library is not touched."""
     import json as _json
     import os
     import shutil
@@ -191,7 +181,7 @@ def switch_demo(on: bool):
         if not built.exists() or newest > built.stat().st_mtime:
             subprocess.run([sys.executable, str(root / "scripts" / "make_demo.py")], check=True, capture_output=True)
         base = Path(tempfile.gettempdir()) / "bookshelf-sample"
-        shutil.rmtree(base, ignore_errors=True)  # every demo starts fresh (only bookshelf's own temp folder)
+        shutil.rmtree(base, ignore_errors=True)
         shutil.copytree(built, base / "KOBOeReader")
         args, skip = [], False
         for a in _json.loads(os.environ["BOOKSHELF_REAL_ARGV"]):
@@ -210,8 +200,8 @@ def switch_demo(on: bool):
         os.environ.pop("BOOKSHELF_DEMO", None)
         os.environ.pop("BOOKSHELF_REAL_ARGV", None)
     os.environ["BOOKSHELF_NO_BROWSER"] = "1"
-    os.environ.pop("BOOKSHELF_RESTARTED", None)  # read the (other) Kobo straight away
-    time.sleep(0.3)  # let the answer reach the page first
+    os.environ.pop("BOOKSHELF_RESTARTED", None)
+    time.sleep(0.3)
     with LOCK:
         if HTTPD:
             HTTPD.server_close()
@@ -219,8 +209,6 @@ def switch_demo(on: bool):
 
 
 def watch_reader(lib: core.Library, auto: bool):
-    """Background: notice when the book reader is plugged in or out. The book reader is read only when it is
-    plugged in, not again after bookshelf restarts itself for an update."""
     import os
     first = True
     while True:
@@ -232,7 +220,7 @@ def watch_reader(lib: core.Library, auto: bool):
         if auto:
             found = core.find_reader()
             if found:
-                STATE["reader"] = found  # the drive letter can change between plug-ins
+                STATE["reader"] = found
             connected = found is not None
         else:
             connected = (Path(STATE["reader"]) / ".kobo").exists()
@@ -246,7 +234,7 @@ def watch_reader(lib: core.Library, auto: bool):
             elif connected:
                 STATE["busy"] = "Reading your book reader…"
                 bump()
-                time.sleep(2)  # let the system finish mounting
+                time.sleep(2)
                 sync_now(lib, STATE["reader"], full_import=True)
         first = False
         time.sleep(3)
@@ -277,7 +265,6 @@ def make_handler(lib: core.Library):
             if u.path == "/api/status":
                 return self._send(200, {**STATE})
             if u.path == "/api/books":
-                # while the book reader is being read, answer at once with the last list (keeps progress visible)
                 if LOCK.acquire(timeout=0.3):
                     try:
                         books = [book_view(lib, b) for b in lib.books.values()]
@@ -306,7 +293,7 @@ def make_handler(lib: core.Library):
             return self._send(404, {"error": "not found"})
 
         def do_POST(self):
-            if self.headers.get("X-Bookshelf") != "1":  # blocks other websites from posting here
+            if self.headers.get("X-Bookshelf") != "1":
                 return self._send(403, {"error": "missing header"})
             n = int(self.headers.get("Content-Length") or 0)
             path = urllib.parse.urlparse(self.path).path
@@ -441,7 +428,7 @@ def make_handler(lib: core.Library):
                 lib.set_want(bid, bool(body.get("value")))
                 try:
                     if lib.wants_new_cover(bid):
-                        lib.ensure_new_cover(bid)  # ready even if the book reader is not connected
+                        lib.ensure_new_cover(bid)
                 except Exception as e:
                     return self._send(500, {"error": str(e)})
                 STATE["message"] = ""
@@ -452,7 +439,6 @@ def make_handler(lib: core.Library):
 
 
 def watch_code(httpd):
-    """Restart bookshelf by itself when its code changes (so updates need no manual restart)."""
     import importlib.util
     import os
     import sys
@@ -466,16 +452,16 @@ def watch_code(httpd):
             now = snapshot()
         except FileNotFoundError:
             continue
-        if STATE.get("missing"):  # a helper was installed by hand: restart to use it
+        if STATE.get("missing"):
             import importlib
             importlib.invalidate_caches()
-            mods = {"Pillow": "PIL", "pypdf": "pypdf", "mobi": "mobi"}
+            mods = {"Pillow": "PIL", "pypdf": "pypdf"}
             if all(importlib.util.find_spec(mods.get(m, m)) for m in STATE["missing"]):
                 now = {}
         if now != before:
-            time.sleep(0.5)  # let all changed files finish writing
+            time.sleep(0.5)
             print("bookshelf changed - restarting...")
-            with LOCK:  # never restart in the middle of copying to the book reader
+            with LOCK:
                 httpd.server_close()
                 os.environ["BOOKSHELF_RESTARTED"] = "1"
                 os.execv(sys.executable, [sys.executable, "-m", "bookshelf"] + sys.argv[1:])
@@ -487,7 +473,7 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
     import webbrowser
     STATE["demo"] = bool(os.environ.get("BOOKSHELF_DEMO"))
     if os.environ.get("BOOKSHELF_RESTARTED") or os.environ.get("BOOKSHELF_NO_BROWSER"):
-        open_browser = False  # the page is already open; it reloads itself
+        open_browser = False
     url = f"http://127.0.0.1:{port}"
     with socket.socket() as s:
         if s.connect_ex(("127.0.0.1", port)) == 0:
@@ -499,8 +485,7 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
     STATE["reader"] = reader or core.find_reader() or ""
     STATE["missing"] = missing_parts()
     tried_key = ",".join(STATE["missing"])
-    if STATE["missing"] and os.environ.get("BOOKSHELF_TRIED_INSTALL") != tried_key:  # try once per missing set
-        # install the helpers into the same Python that runs bookshelf, then start again
+    if STATE["missing"] and os.environ.get("BOOKSHELF_TRIED_INSTALL") != tried_key:
         import subprocess
         import sys
         req = str(Path(__file__).parent.parent / "requirements.txt")
@@ -512,7 +497,7 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
             os.execv(sys.executable, [sys.executable, "-m", "bookshelf"] + sys.argv[1:])
     if STATE["missing"]:
         print("Missing:", ", ".join(STATE["missing"]), "- run: python3 -m pip install --user -r requirements.txt")
-    lib.auto_mark()  # also without the book reader: earlier fixes and hard-to-read covers show up under New cover
+    lib.auto_mark()
     threading.Thread(target=watch_reader, args=(lib, auto), daemon=True).start()
     global HTTPD
     httpd = HTTPD = ThreadingHTTPServer(("127.0.0.1", port), make_handler(lib))
@@ -527,7 +512,6 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
 
 
 def autofix(lib: core.Library, bid: str, online: bool = True) -> str:
-    """CLI helper: give a book without cover one (Open Library first, plain title page as fallback)."""
     b = lib.books[bid]
     if online:
         try:

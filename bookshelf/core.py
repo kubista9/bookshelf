@@ -1,8 +1,3 @@
-"""Core logic: read a book reader (read-only), keep a local library, fix covers/metadata.
-
-Nothing in this module writes to the book reader. All output goes to the local
-workspace folder (default: ./library).
-"""
 from __future__ import annotations
 
 import csv
@@ -35,14 +30,13 @@ ET.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
 ET.register_namespace("calibre", "http://calibre.kovidgoyal.net/2009/metadata")
 
 
-BOOK_EXTS = (".epub", ".pdf", ".mobi", ".azw3")  # .epub also matches .kepub.epub; mobi/azw3: Kobo can't open
+BOOK_EXTS = (".epub", ".pdf", ".mobi", ".azw3")
 IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif"}
 READ_STATUS = {0: "unread", 1: "reading", 2: "finished"}
 USER_AGENT = "bookshelf/0.2 (personal ebook tool)"
-SMALL_COVER_PX = 200  # covers narrower than this look tiny on the book reader
+SMALL_COVER_PX = 200
 
 
-# --------------------------------------------------------------------------- EPUB
 
 def _opf_path(z: zipfile.ZipFile) -> str:
     root = ET.fromstring(z.read("META-INF/container.xml"))
@@ -53,7 +47,6 @@ def _opf_path(z: zipfile.ZipFile) -> str:
 
 
 def read_epub(path: Path) -> dict:
-    """Return title, authors, cover href (zip path) and opf path of an EPUB."""
     info = {"title": None, "authors": [], "cover": None, "opf": None, "version": None, "error": None,
             "publisher": None, "date": None, "language": None, "isbn": None, "description": None, "chars": 0}
     try:
@@ -81,12 +74,10 @@ def read_epub(path: Path) -> dict:
             items = manifest.findall(f"{{{OPF_NS}}}item") if manifest is not None else []
             base = posixpath.dirname(opf_path)
             href = None
-            # EPUB 3: properties="cover-image"
             for it in items:
                 if "cover-image" in it.attrib.get("properties", "").split():
                     href = it.attrib["href"]
                     break
-            # EPUB 2: <meta name="cover" content="item-id">
             if href is None and md is not None:
                 for m in md.iter():
                     if m.tag.endswith("meta") and m.attrib.get("name") == "cover":
@@ -99,14 +90,13 @@ def read_epub(path: Path) -> dict:
             if href:
                 full = posixpath.normpath(posixpath.join(base, urllib.parse.unquote(href)))
                 info["cover"] = full if full in z.namelist() else None
-            # rough length, for a page estimate (~1800 characters per printed page)
             for it in items:
                 if "html" in it.attrib.get("media-type", ""):
                     name = posixpath.normpath(posixpath.join(base, urllib.parse.unquote(it.attrib["href"])))
                     if name in z.namelist():
                         raw = z.read(name).decode("utf-8", "ignore")
                         info["chars"] += len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw)))
-    except Exception as e:  # broken files should not stop the scan
+    except Exception as e:
         info["error"] = str(e)
     return info
 
@@ -124,14 +114,12 @@ def _xml_escape(t: str) -> str:
 
 
 def patch_opf(opf: str, title: str, authors: list[str], cover_href: str | None, cover_type: str) -> str:
-    """Edit OPF text in place (no re-serialisation), so everything else stays byte-identical."""
     m = re.search(r'xmlns:(\w+)="http://purl.org/dc/elements/1.1/"', opf)
     dc = m.group(1) if m else "dc"
     mp = re.search(r"<(\w+:)?metadata\b", opf)
-    p = mp.group(1) or "" if mp else ""  # opf: prefix on package elements, if any
+    p = mp.group(1) or "" if mp else ""
     epub3 = bool(re.search(r'<(?:\w+:)?package\b[^>]*\bversion="3', opf))
 
-    # creators: drop all, remember first opening tag (keeps its id for EPUB3 refines)
     creator_re = re.compile(rf"<{dc}:creator\b([^>]*?)(?:/>|>.*?</{dc}:creator>)\s*", re.S)
     first = creator_re.search(opf)
     first_attrs = first.group(1) if first else ("" if epub3 else ' opf:role="aut"')
@@ -141,7 +129,6 @@ def patch_opf(opf: str, title: str, authors: list[str], cover_href: str | None, 
         f"{_xml_escape(a)}</{dc}:creator>\n    "
         for i, a in enumerate(authors))
 
-    # title
     title_re = re.compile(rf"(<{dc}:title\b[^>]*>).*?(</{dc}:title>)", re.S)
     if title_re.search(opf):
         opf = title_re.sub(lambda mm: mm.group(1) + _xml_escape(title) + mm.group(2), opf, count=1)
@@ -152,7 +139,6 @@ def patch_opf(opf: str, title: str, authors: list[str], cover_href: str | None, 
                      + new_creators.rstrip(), opf, count=1)
 
     if cover_href:
-        # un-mark the old cover
         def strip_prop(mm):
             props = mm.group(1).split()
             if "cover-image" not in props:
@@ -170,7 +156,7 @@ def patch_opf(opf: str, title: str, authors: list[str], cover_href: str | None, 
                      opf, count=1)
     if cover_href:
         opf = _put_cover_page_first(opf, p)
-    ET.fromstring(opf.encode("utf-8"))  # sanity check: must still be valid XML
+    ET.fromstring(opf.encode("utf-8"))
     return opf
 
 
@@ -190,9 +176,6 @@ img {{ height: 100%; max-width: 100%; }}</style></head>
 
 
 def _put_cover_page_first(opf: str, p: str) -> str:
-    """The book reader draws a sideloaded EPUB's thumbnail from the FIRST page of the book, not from the
-    declared cover image. So make page one a plain page showing our cover: it replaces the old
-    first page when that one is a cover/title page, otherwise it is inserted before it."""
     opf = re.sub(rf"(\s*)(</{p}manifest>)", lambda mm:
                  f'\n    <{p}item id="bookshelf-cover-page" href="{COVER_PAGE_HREF}" media-type="application/xhtml+xml"/>'
                  + mm.group(1) + mm.group(2), opf, count=1)
@@ -204,17 +187,12 @@ def _put_cover_page_first(opf: str, p: str) -> str:
     href = re.search(r'href="([^"]+)"', item.group(0)).group(1) if item else ""
     new_ref = f'<{p}itemref idref="bookshelf-cover-page"/>'
     if re.search(r"cover|title", first_id + " " + href, re.I):
-        return opf[:m.start(1)] + new_ref + opf[m.end(1):]      # replace old cover/title page
+        return opf[:m.start(1)] + new_ref + opf[m.end(1):]
     return opf[:m.start(1)] + new_ref + "\n    " + first_tag + opf[m.end(1):]
 
 
 def write_fixed_epub(src: Path, dst: Path, title: str, authors: list[str],
                      cover: bytes | None, cover_ext: str = ".jpg") -> None:
-    """Copy an EPUB, setting title/author and (optionally) a declared cover image.
-
-    Only the OPF file is changed and one image may be added; chapters stay
-    byte-identical, so in-book positions keep pointing at the same places.
-    """
     with zipfile.ZipFile(src) as zin:
         opf_path = _opf_path(zin)
         base = posixpath.dirname(opf_path)
@@ -235,7 +213,6 @@ def write_fixed_epub(src: Path, dst: Path, title: str, authors: list[str],
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(dst.name + ".tmp")
         with zipfile.ZipFile(tmp, "w") as zout:
-            # mimetype must be first and stored uncompressed
             zout.writestr(zipfile.ZipInfo("mimetype"), b"application/epub+zip", zipfile.ZIP_STORED)
             for info in zin.infolist():
                 if info.filename == "mimetype":
@@ -250,25 +227,22 @@ def write_fixed_epub(src: Path, dst: Path, title: str, authors: list[str],
 
 
 
-# --------------------------------------------------------------------------- File-name cleaning
 
 LIBRARY_TAGS = re.compile(r"\s*\((?:z-lib\.org|z-library|libgen(?:\.\w+)?|anna[’']?s archive|pdfdrive(?:\.com)?)\)", re.I)
 JUNK_TITLE = re.compile(r"^(microsoft word|untitled|document\d*|book\d*|unknown|title)\b|\.(docx?|pdf|indd|qxd)$", re.I)
 
 
 def _split_authors(text: str) -> list[str]:
-    text = re.sub(r"\[[^\]]*\]", "", text)                      # "Hugh Wilford [Wilford, Hugh]"
+    text = re.sub(r"\[[^\]]*\]", "", text)
     text = re.sub(r"\((?:editor|ed\.|eds\.|translator|trans\.)\)", "", text, flags=re.I)
     text = re.sub(r"\betc\.?", "", text, flags=re.I)
     parts = [p.strip(" .") for p in re.split(r",|;|&|\band\b", text) if p.strip(" .")]
-    # "Clenow, Andreas" -> "Andreas Clenow"
     if len(parts) == 2 and all(" " not in p for p in parts):
         parts = [f"{parts[1]} {parts[0]}"]
     return parts
 
 
 def _pop_trailing_group(s: str) -> tuple[str, str | None]:
-    """Remove a trailing '( ... )' group, allowing nested parentheses."""
     s = s.rstrip()
     if not s.endswith(")"):
         return s, None
@@ -284,15 +258,10 @@ def _pop_trailing_group(s: str) -> tuple[str, str | None]:
 
 
 def title_from_filename(name: str) -> tuple[str, list[str]]:
-    """Guess (title, authors) from download-style file names.
-
-    'Frankenstein (Mary Shelley).pdf' -> ('Frankenstein', ['Mary Shelley'])
-    'The_Art_of_War_-_Sun_Tzu.pdf'                                   -> ('The Art of War', ['Sun Tzu'])
-    """
     s = unicodedata.normalize("NFC", Path(name).name)
     s = re.sub(r"(\.kepub)?(\.pdf)?\.(epub|pdf|mobi|azw3)$", "", s, flags=re.I)
     s = LIBRARY_TAGS.sub("", s)
-    s = re.sub(r"\)-\d+$", ")", s)                                # "... (z-lib.org)-1"
+    s = re.sub(r"\)-\d+$", ")", s)
     s = LIBRARY_TAGS.sub("", s).strip()
     authors: list[str] = []
     extras: list[str] = []
@@ -301,31 +270,29 @@ def title_from_filename(name: str) -> tuple[str, list[str]]:
         if inner is None:
             break
         if re.fullmatch(r"(19|20)\d{2}", inner):
-            continue                                             # "(2010)"
+            continue
         if re.search(r"edition|vol(ume)?\b|\bed\.", inner, re.I) or authors:
             extras.insert(0, f"({inner})")
         else:
             authors = _split_authors(inner)
     if not authors:
-        if "_-_" in s:                                           # "Title_-_Author"
+        if "_-_" in s:
             s, a = s.rsplit("_-_", 1)
             authors = _split_authors(a.replace("_", " "))
-        elif re.search(r"\sby\s", s):                            # "Title by Author, Author"
+        elif re.search(r"\sby\s", s):
             parts = re.split(r"\sby\s", s)
             s, authors = parts[0], _split_authors(parts[-1])
     s = s.replace("__", ": ").replace("_", " ")
-    if s.count("-") >= 3 and s.count(" ") <= 2:                  # "The-Call-of-the-Wild"
+    if s.count("-") >= 3 and s.count(" ") <= 2:
         s = s.replace("-", " ")
-    s = re.sub(r"\[[^\]]*\]", "", s)                             # "[RENTAL EDITION]"
-    s = re.sub(r",?\s*\b(19|20)\d{2}$", "", s.strip())             # "Treasure Island, 1883"
+    s = re.sub(r"\[[^\]]*\]", "", s)
+    s = re.sub(r",?\s*\b(19|20)\d{2}$", "", s.strip())
     s = re.sub(r"\s+(final|v\d+)$", "", s, flags=re.I)
     title = " ".join((s + " " + " ".join(extras)).split())
     return title or Path(name).stem, authors
 
 
 def _fuller_authors(short: list[str], full: list[str]) -> list[str]:
-    """File names often carry only surnames ("(Abelson, Sussman)"). If the file's own metadata
-    names the same people in full, use that instead."""
     if short and full:
         text = " ".join(full).lower()
         if all(w.lower() in text for a in short for w in a.split()):
@@ -337,7 +304,6 @@ def clean_author(a: str) -> str:
     return re.sub(r"^by\s+", "", " ".join(a.split()), flags=re.I)
 
 
-# --------------------------------------------------------------------------- PDF
 
 def _page1_size(reader) -> tuple[float, float]:
     box = reader.pages[0].mediabox
@@ -348,12 +314,11 @@ def _page1_size(reader) -> tuple[float, float]:
 
 
 def read_pdf(path: Path) -> dict:
-    """Title/author from the PDF's own metadata, page-1 size, and whether it is encrypted."""
     info = {"title": None, "authors": [], "page_size": None, "pages": None, "encrypted": False, "error": None}
     try:
         from pypdf import PdfReader
     except ImportError:
-        info["missing"] = "pypdf"  # a missing helper on this computer, not a damaged book
+        info["missing"] = "pypdf"
         return info
     try:
         r = PdfReader(str(path))
@@ -373,7 +338,6 @@ def read_pdf(path: Path) -> dict:
 
 
 def cover_page_image(cover: bytes, page_w: float, page_h: float, px_w: int = 1264) -> bytes:
-    """Fit a cover image onto a white page with the PDF's own page proportions."""
     from PIL import Image
     px_h = int(px_w * page_h / page_w)
     page = Image.new("RGB", (px_w, px_h), "white")
@@ -387,23 +351,18 @@ def cover_page_image(cover: bytes, page_w: float, page_h: float, px_w: int = 126
 
 
 def write_fixed_pdf(src: Path, dst: Path, title: str, authors: list[str], cover: bytes) -> None:
-    """Copy a PDF with a new first page (the cover). Everything else is kept as is.
-
-    Page numbers move by one; bookmarks/table of contents still point to the right pages.
-    """
     from PIL import Image
     from pypdf import PdfReader, PdfWriter
     reader = PdfReader(str(src))
     if reader.is_encrypted and not reader.decrypt(""):
         raise ValueError("PDF is password protected")
     w, h = _page1_size(reader)
-    # cover image -> one-page PDF -> scaled to exactly the size of page 1
     img = Image.open(io.BytesIO(cover_page_image(cover, w, h))).convert("RGB")
     buf = io.BytesIO()
     img.save(buf, "PDF", resolution=72.0 * img.width / w)
     writer = PdfWriter(clone_from=reader)
     writer.insert_page(PdfReader(buf).pages[0], 0)
-    writer.pages[0].scale_to(w, h)  # scale after attaching (required by pypdf 7)
+    writer.pages[0].scale_to(w, h)
     meta = {k: str(v) for k, v in (reader.metadata or {}).items()}
     meta.update({"/Title": title, "/Author": ", ".join(authors)})
     writer.add_metadata(meta)
@@ -414,7 +373,6 @@ def write_fixed_pdf(src: Path, dst: Path, title: str, authors: list[str], cover:
     os.replace(tmp, dst)
 
 
-# --------------------------------------------------------------------------- Book info
 
 JUNK_PUBLISHER = re.compile(r"calibre|z-?lib|libgen|pdf ?candy|adobe|acrobat|microsoft|word|downloaded|"
                             r"unknown|www\.|https?:|indesign|quark|ghostscript|itext|pdf", re.I)
@@ -432,11 +390,8 @@ def _clean(v):
     return v or None
 
 
-# --------------------------------------------------------------------------- Kobo
 
 def content_id(rel: str) -> str:
-    """Kobo's ID for a sideloaded book is its path on the device."""
-    # NFC: macOS file names are often decomposed (NFD), the book reader database is composed (NFC).
     return unicodedata.normalize("NFC", "file:///mnt/onboard/" + rel.replace(os.sep, "/"))
 
 
@@ -444,14 +399,13 @@ LINUX_MOUNTS = ("/media/*/KOBOeReader", "/run/media/*/KOBOeReader", "/media/KOBO
 
 
 def find_reader() -> str | None:
-    """Mount path of a plugged-in book reader, or None."""
     found = None
     if sys.platform == "darwin":
         found = "/Volumes/KOBOeReader"
     elif sys.platform == "win32":
         import ctypes
         k = ctypes.windll.kernel32
-        old = k.SetErrorMode(1)  # no "no disk" pop-ups for empty card readers
+        old = k.SetErrorMode(1)
         try:
             mask = k.GetLogicalDrives()
             for i in range(26):
@@ -480,7 +434,6 @@ def find_books(reader: Path) -> list[str]:
 
 
 def backup_reader_db(reader: Path, workspace: Path) -> Path | None:
-    """Copy KoboReader.sqlite (and WAL/SHM side files) into workspace/backups."""
     db = reader / ".kobo" / "KoboReader.sqlite"
     if not db.exists():
         return None
@@ -502,8 +455,6 @@ def _columns(con, table) -> set[str]:
 
 
 def read_reading_state(db_copy: Path) -> dict[str, dict]:
-    """Read reading status, progress, annotations and collections from a DB *copy*."""
-    # Work on a private temp copy so the backup itself stays untouched.
     tmpdir = Path(tempfile.mkdtemp())
     for p in db_copy.parent.glob(db_copy.name + "*"):
         shutil.copy2(p, tmpdir / p.name)
@@ -558,10 +509,8 @@ def read_reading_state(db_copy: Path) -> dict[str, dict]:
     return state
 
 
-# --------------------------------------------------------------------------- Library
 
 class Library:
-    """A local library kept in a folder: library.json + per-book files."""
 
     def __init__(self, workspace: Path):
         self.ws = Path(workspace)
@@ -572,8 +521,6 @@ class Library:
         self._upgrade_names()
 
     def _upgrade_names(self):
-        """Libraries made before the rename used 'kobo' in their saved names. Rename those once
-        (keys like kobo_thumb -> reader_thumb, and each book's kobo_thumb.jpg). Nothing is deleted."""
         if self.data.get("names") == 2:
             return
         def fix(v):
@@ -596,10 +543,8 @@ class Library:
             self.save()
 
     def _relocate(self):
-        """Paths in library.json are absolute. If the project folder was moved or renamed,
-        point them to the new place."""
         old = self.data.get("ws")
-        if not old:  # older libraries: work it out from the reading-database backup path
+        if not old:
             db = (self.data.get("last_import") or {}).get("db_backup") or ""
             old = db.split("/backups/")[0] if "/backups/" in db else None
         new = str(self.ws)
@@ -627,10 +572,7 @@ class Library:
     def book_dir(self, bid: str) -> Path:
         return self.ws / "books" / bid
 
-    # -- import from Kobo (read-only on the device)
     def import_from_reader(self, reader: Path, copy_files: bool = True, progress=None) -> dict:
-        """Back up the reading DB and record every book. EPUBs are copied; PDFs are
-        read straight from the book reader when needed (they are large). Nothing is written to the book reader."""
         reader = Path(reader)
         db_backup = backup_reader_db(reader, self.ws)
         state = read_reading_state(db_backup) if db_backup else {}
@@ -655,7 +597,7 @@ class Library:
             d.mkdir(parents=True, exist_ok=True)
             fn_title, fn_authors = title_from_filename(rel)
             b.update({"device_path": rel, "content_id": cid, "reading": state.get(cid),
-                      "format": "pdf" if is_pdf else ("mobi" if is_mobi else "epub"), "kepub": rel.lower().endswith(".kepub.epub"),
+                      "format": "pdf" if is_pdf else ("mobi" if is_mobi else "epub"),
                       "filename_title": fn_title, "filename_authors": fn_authors})
             if is_mobi:
                 meta = {"title": None, "authors": [], "error": "MOBI/AZW3: the book reader can't open this format"}
@@ -667,7 +609,6 @@ class Library:
                 b.update({"file_title": meta["title"], "file_authors": meta["authors"], "file_cover": None,
                           "page_size": meta["page_size"], "pages": meta["pages"],
                           "encrypted": meta["encrypted"], "error": meta["error"], "cover_small": False})
-                # The file name is usually better than PDF metadata, unless the name has no author in it.
                 if fn_authors or not meta["title"]:
                     title, authors = fn_title, _fuller_authors(fn_authors, meta["authors"]) or meta["authors"]
                 else:
@@ -675,8 +616,6 @@ class Library:
             else:
                 meta = read_epub(src)
                 if copy_files:
-                    # Keep a clean copy of the ORIGINAL. Once we have replaced the book on the book reader,
-                    # the file there is our fixed version, so take the backup from library/originals.
                     dst = d / "original.epub"
                     backup = self.ws / "originals" / rel
                     source = backup if backup.exists() else src
@@ -692,7 +631,6 @@ class Library:
                           ([r["reader_author"]] if r.get("reader_author") else fn_authors)
             if not b.get("edited"):
                 b["title"], b["authors"] = title, authors
-            # -- local book info (online lookups live in b["online"] and are kept)
             pub = meta.get("publisher") or r.get("reader_publisher")
             pages = b.get("pages") or r.get("reader_pages")
             est = False
@@ -709,7 +647,6 @@ class Library:
             }
             if b["info"]["isbn"] and len(b["info"]["isbn"]) not in (10, 13):
                 b["info"]["isbn"] = None
-            # -- snapshot of the cover thumbnail the book reader itself shows (read-only)
             thumb = self._find_reader_thumb(reader, r.get("image_id"))
             if thumb:
                 shutil.copyfile(thumb, d / "reader_thumb.tmp")
@@ -739,7 +676,7 @@ class Library:
         b = self.books[bid]
         nb = b.get("new_book")
         if nb and not nb.get("sent") and b.get("format") == "pdf":
-            return Path(nb["file"])  # not on the book reader yet
+            return Path(nb["file"])
         if b.get("format") == "pdf":
             src = Path(self.data["last_import"]["reader"]) / b["device_path"]
             if not src.exists():
@@ -747,7 +684,6 @@ class Library:
             return src
         return self.book_dir(bid) / "original.epub"
 
-    # -- cover helpers
     def custom_cover(self, bid: str) -> Path | None:
         for ext in IMAGE_TYPES:
             p = self.book_dir(bid) / f"cover{ext}"
@@ -768,7 +704,6 @@ class Library:
         return None
 
     def set_cover(self, bid: str, data: bytes, ext: str, source: str = "custom"):
-        """Always stored as cover.jpg, written via rename (no deletes needed)."""
         if ext != ".jpg":
             from PIL import Image
             buf = io.BytesIO()
@@ -782,16 +717,14 @@ class Library:
         self.save()
 
     def has_cover(self, bid: str) -> bool:
-        """A PDF counts as having a cover only if we add one, or if its page 1 already is one."""
         b = self.books[bid]
         return bool(self.custom_cover(bid) or b.get("file_cover") or b.get("page1_is_cover"))
 
     def set_page1_is_cover(self, bid: str, value: bool = True):
-        """Mark a PDF whose first page already is a proper cover: it is left alone."""
         b = self.books[bid]
         b["page1_is_cover"] = value
         c = self.custom_cover(bid)
-        if value and c:  # park our generated cover (rename, nothing is deleted)
+        if value and c:
             os.replace(c, c.with_name("cover_unused" + c.suffix))
         self.save()
 
@@ -804,8 +737,6 @@ class Library:
         return not b.get("file_cover") or bool(b.get("cover_small"))
 
     def text_cover_size(self, bid: str) -> tuple[int, int]:
-        """Match the PDF's page shape when it is a normal portrait page; otherwise a 3:4 cover
-        (it is then centred on a white page of the PDF's size)."""
         ps = self.books[bid].get("page_size")
         if ps and 1.25 <= ps[1] / ps[0] <= 1.7:
             return 1264, int(1264 * ps[1] / ps[0])
@@ -819,12 +750,11 @@ class Library:
     def update_meta(self, bid: str, title: str, authors: list[str]):
         b = self.books[bid]
         b["title"], b["authors"], b["edited"] = title.strip(), [x.strip() for x in authors if x.strip()], True
-        if b.get("cover_source") == "text":  # keep a text cover in step with the new title
+        if b.get("cover_source") == "text":
             self.make_text_cover(bid)
         self.save()
 
     def build(self, bid: str) -> Path:
-        """Write a fixed copy to workspace/out/<same path and file name as on the book reader>."""
         b = self.books[bid]
         p = self.custom_cover(bid)
         out = self.ws / "out" / b["device_path"]
@@ -840,7 +770,6 @@ class Library:
         self.save()
         return out
 
-    # -- what the book reader shows
     @staticmethod
     def _find_reader_thumb(reader: Path, image_id: str | None, kind: str = "N3_LIBRARY_FULL") -> Path | None:
         if not image_id:
@@ -854,7 +783,6 @@ class Library:
         return p if p.exists() and self.books[bid].get("reader_thumb") else None
 
     def check_reader_thumb(self, bid: str) -> list[str]:
-        """Automatic check of the thumbnail the book reader shows. Returns reasons it may be unreadable."""
         b = self.books[bid]
         f = self.reader_thumb_file(bid)
         if not f:
@@ -876,8 +804,6 @@ class Library:
         return why
 
     def redraw_on_reader(self, bid: str) -> int:
-        """Move this book's saved thumbnails on the book reader into a backup folder (nothing is deleted),
-        so the book reader draws them again from the file. Returns the number of files moved."""
         import glob
         reader = Path(self.data["last_import"]["reader"])
         if not (reader / ".kobo").exists():
@@ -893,13 +819,12 @@ class Library:
             os.replace(f, dst)
             moved += 1
         self.books[bid]["redraw_requested"] = datetime.now().isoformat(timespec="seconds")
-        self.books[bid]["reader_thumb"] = False          # our snapshot is now out of date
+        self.books[bid]["reader_thumb"] = False
         self.books[bid]["reader_check"] = ["not drawn yet"]
         self.save()
         return moved
 
     def set_flag(self, bid: str, flag: str | None, note: str = ""):
-        """flag: 'bad_on_reader', 'ok' or None."""
         b = self.books[bid]
         b["flag"] = flag
         b["flag_note"] = note
@@ -907,7 +832,6 @@ class Library:
         self.save()
 
     def enrich(self, bid: str) -> dict:
-        """Look up publisher, year, place, pages and the author's country online (Open Library + Wikidata)."""
         b = self.books[bid]
         author = (b.get("authors") or [None])[0]
         found = openlibrary_details(b["title"], author, (b.get("info") or {}).get("isbn"))
@@ -925,7 +849,6 @@ class Library:
         return found
 
     def make_banded_cover(self, bid: str):
-        """Keep the book's own cover picture, add a white band with a large title and author."""
         b = self.books[bid]
         c = self.cover_bytes(bid, ignore_custom=True) or self.cover_bytes(bid)
         if not c:
@@ -933,27 +856,24 @@ class Library:
         self.set_cover(bid, make_banded_cover(c[0], b["title"], b.get("authors") or [],
                                               self.text_cover_size(bid)), ".jpg", source="banded")
 
-    # -- fix list: automatic suspects + your own choices
     def in_fix_list(self, bid: str) -> bool:
-        """'Wrong on the book reader' (you) always counts; 'Looks fine' (you) never; otherwise the automatic check decides."""
         b = self.books[bid]
         if b.get("flag") == "bad_on_reader":
             return True
         if b.get("flag") == "ok":
             return False
-        if b.get("error"):  # broken or unsupported files are listed under Problems instead
+        if b.get("error"):
             return False
         fixed_at = b.get("fixed_from_list") or (b.get("built_at") if self.custom_cover(bid) else None)
-        if fixed_at:  # already got a new cover: only back on the list if you mark it again afterwards
+        if fixed_at:
             return b.get("flag") == "bad_on_reader" and (b.get("flag_at") or "") > fixed_at
         check = b.get("reader_check") or []
-        return bool(check) and check != ["not drawn yet"]  # no thumbnail yet = unknown, not unreadable
+        return bool(check) and check != ["not drawn yet"]
 
     def apply_fix(self, bid: str) -> Path:
-        """Give a book on the fix list a readable cover (picture + big title) and build the fixed file."""
         b = self.books[bid]
         if b.get("format") == "pdf" and not self.cover_bytes(bid, ignore_custom=True):
-            pic = self.reader_thumb_file(bid)  # a PDF's picture is its page 1, as the book reader shows it
+            pic = self.reader_thumb_file(bid)
             if pic and b.get("page1_is_cover"):
                 self.set_cover(bid, make_banded_cover(pic.read_bytes(), b["title"], b.get("authors") or [],
                                                       self.text_cover_size(bid)), ".jpg", source="banded")
@@ -966,8 +886,6 @@ class Library:
         return self.build(bid)
 
     def send_to_reader(self, bid: str) -> str:
-        """Copy the fixed file over the original on the book reader (same path = reading progress kept).
-        The original is backed up first; the copy is checked byte for byte; old thumbnails are moved aside."""
         import hashlib, time
         b = self.books[bid]
         reader = Path(self.data["last_import"]["reader"])
@@ -979,7 +897,7 @@ class Library:
             raise ValueError("build the fixed book first")
 
         def md5(p):
-            for _ in range(5):  # the book reader's USB drive sometimes needs a moment
+            for _ in range(5):
                 try:
                     return hashlib.md5(Path(p).read_bytes()).hexdigest()
                 except FileNotFoundError:
@@ -996,13 +914,12 @@ class Library:
         shutil.copyfile(out, dst)
         if md5(dst) != md5(out):
             raise IOError("copy on the book reader does not match; the original is in " + str(orig))
-        if (b.get("reading") or {}).get("image_id"):  # a book the book reader hasn't imported yet has no thumbnail
+        if (b.get("reading") or {}).get("image_id"):
             self.redraw_on_reader(bid)
         b["sent"] = datetime.now().isoformat(timespec="seconds")
         self.save()
         return "sent"
 
-    # -- simple model: each book shows either its original cover or a new (readable) cover on the book reader
     def wants_new_cover(self, bid: str) -> bool:
         return bool(self.books[bid].get("want_new_cover"))
 
@@ -1011,7 +928,6 @@ class Library:
         b["want_new_cover"], b["want_source"] = bool(value), source
         b["want_at"] = datetime.now().isoformat(timespec="seconds")
         if not value and not b.get("sent"):
-            # the new cover never reached the book reader, so the book reader still has the original: nothing to copy
             c = self.custom_cover(bid)
             if c:
                 os.replace(c, c.with_name("cover_unused" + c.suffix))
@@ -1019,8 +935,6 @@ class Library:
         self.save()
 
     def auto_mark(self) -> int:
-        """Books never decided on: keep covers you chose earlier. Covers are never changed
-        automatically any more; you choose every new cover yourself."""
         n = 0
         for bid, b in self.books.items():
             if b.get("want_new_cover") is not None or b.get("error"):
@@ -1054,7 +968,6 @@ class Library:
         return out
 
     def restore_original(self, bid: str) -> str:
-        """Put the untouched original back on the book reader (from library/originals) and park our cover."""
         import hashlib
         b = self.books[bid]
         reader = Path(self.data["last_import"]["reader"])
@@ -1079,15 +992,12 @@ class Library:
         return "original restored"
 
     def convert_book(self, bid: str, target: str) -> Path:
-        """Make a converted copy (kept in library/converted until you click Apply to book reader)."""
         from . import convert
         b = self.books[bid]
         fmt = b.get("format", "epub")
-        if target not in convert.targets_for(fmt, b["device_path"]):
+        if target not in convert.TARGETS.get(fmt, []):
             raise ValueError(f"can't convert this book to {target}")
-        reader = Path(self.data["last_import"]["reader"])
-        src = self.book_dir(bid) / "original.epub" if fmt == "epub" else \
-            (self.source_file(bid) if fmt == "pdf" else reader / b["device_path"])
+        src = self.book_dir(bid) / "original.epub" if fmt == "epub" else self.source_file(bid)
         if fmt == "epub" and (self.ws / "originals" / b["device_path"]).exists():
             src = self.ws / "originals" / b["device_path"]
         if not src.exists():
@@ -1109,7 +1019,6 @@ class Library:
         return [t for t, c in (self.books[bid].get("conversions") or {}).items() if not c.get("sent")]
 
     def send_conversion(self, bid: str, target: str) -> str:
-        """Copy a converted book onto the book reader as an extra file (the original stays)."""
         import hashlib
         b = self.books[bid]
         c = b["conversions"][target]
@@ -1117,7 +1026,7 @@ class Library:
         src, rel = Path(c["file"]), c["reader_path"]
         dst = reader / rel
         md5 = lambda p: hashlib.md5(Path(p).read_bytes()).hexdigest()
-        if dst.exists() and md5(dst) != md5(src):  # never overwrite another book
+        if dst.exists() and md5(dst) != md5(src):
             stem, dot, ext = rel.partition(".")
             rel = f"{stem} (converted).{ext}" if dot else rel + " (converted)"
             dst = reader / rel
@@ -1130,14 +1039,11 @@ class Library:
         return rel
 
     def pending(self, bid: str) -> bool:
-        """Something still has to be done on the book reader for this book."""
         if self.books[bid].get("delete"):
             return True
         return self.new_book_pending(bid) or self.cover_pending(bid) or bool(self.conversions_pending(bid))
 
     def set_delete(self, bid: str, value: bool):
-        """Mark a book to be deleted from the book reader when you click Apply (or unmark it).
-        A book you added but never put on the book reader is simply forgotten."""
         if value and self.new_book_pending(bid):
             self.remove_new_book(bid)
             return
@@ -1145,8 +1051,6 @@ class Library:
         self.save()
 
     def delete_from_reader(self, bid: str) -> str:
-        """Delete the book's file from the book reader. A copy is kept in library/deleted first and checked,
-        so a deleted book can always be put back."""
         b = self.books[bid]
         reader = Path(self.data["last_import"]["reader"])
         if not (reader / ".kobo").exists():
@@ -1170,38 +1074,23 @@ class Library:
         nb = self.books[bid].get("new_book")
         return bool(nb) and not nb.get("sent")
 
-    # -- add a book from this computer; it is copied to the book reader when you click Apply
-    ADD_TYPES = (".epub", ".pdf", ".mobi", ".azw3", ".azw")
+    ADD_TYPES = (".epub", ".pdf")
 
     def add_book(self, name: str, data: bytes, reader: Path) -> str:
-        """Keep the book in the library as a new book. MOBI/AZW3 are converted to EPUB first,
-        because the book reader can't open them. Nothing is written to the book reader here."""
-        from . import convert
         name = unicodedata.normalize("NFC", name.replace("\\", "/").split("/")[-1]).strip()
         name = re.sub(r'[\x00-\x1f:*?"<>|]', "", name).lstrip(". ")
         low = name.lower()
         if not low.endswith(self.ADD_TYPES):
-            raise ValueError("Only EPUB, KEPUB, PDF, MOBI and AZW3 books can be added")
+            raise ValueError("Only EPUB and PDF books can be added")
         if low.endswith(".pdf") and not data.startswith(b"%PDF"):
             raise ValueError("this is not a PDF file")
         if low.endswith(".epub") and not data.startswith(b"PK"):
             raise ValueError("this is not an EPUB file")
-        incoming = self.ws / "incoming"
-        incoming.mkdir(parents=True, exist_ok=True)
-        from_mobi = low.endswith((".mobi", ".azw3", ".azw"))
-        if from_mobi:
-            src = incoming / name
-            src.write_bytes(data)
-            title, authors = title_from_filename(name)
-            out = incoming / (re.sub(r"\.(mobi|azw3?)$", "", name, flags=re.I) + ".epub")
-            convert.convert(src, "mobi", "epub", out, title, authors)
-            data, name = out.read_bytes(), out.name
-            os.replace(out, incoming / (out.name + ".converted"))
         digest = hashlib.md5(data).hexdigest()
         stem, ext = (name[:-len(".kepub.epub")], ".kepub.epub") if name.lower().endswith(".kepub.epub") \
             else os.path.splitext(name)
         rel, n = name, 1
-        while True:  # never replace a book that is already on the book reader or waiting to be added
+        while True:
             bid = hashlib.sha1(rel.encode()).hexdigest()[:12]
             on_reader = reader / rel
             if on_reader.exists() and hashlib.md5(on_reader.read_bytes()).hexdigest() == digest:
@@ -1232,7 +1121,7 @@ class Library:
         year = re.match(r"\d{4}", meta.get("date") or "")
         self.books[bid] = {
             "id": bid, "edited": False, "device_path": rel, "content_id": content_id(rel), "reading": None,
-            "format": "pdf" if is_pdf else "epub", "kepub": rel.lower().endswith(".kepub.epub"),
+            "format": "pdf" if is_pdf else "epub",
             "filename_title": fn_title, "filename_authors": fn_authors, "title": title, "authors": authors,
             "file_title": meta["title"], "file_authors": meta["authors"], "file_cover": meta.get("cover"),
             "page_size": meta.get("page_size"), "pages": meta.get("pages"), "encrypted": meta.get("encrypted"),
@@ -1242,13 +1131,12 @@ class Library:
                      "year": year.group(0) if year else None, "language": meta.get("language"),
                      "isbn": meta.get("isbn"), "description": None},
             "new_book": {"file": str(f), "md5": digest, "added": datetime.now().isoformat(timespec="seconds"),
-                         "sent": None, "from_mobi": from_mobi},
+                         "sent": None},
         }
         self.save()
         return bid
 
     def remove_new_book(self, bid: str):
-        """Forget a book you added but haven't put on the book reader yet (only bookshelf's own copy is removed)."""
         if not self.new_book_pending(bid):
             raise ValueError("this book is already on your book reader; bookshelf doesn't delete books there")
         shutil.rmtree(self.book_dir(bid), ignore_errors=True)
@@ -1277,10 +1165,9 @@ class Library:
             return False
         if self.wants_new_cover(bid):
             return not b.get("sent")
-        return b.get("want_new_cover") is False and bool(b.get("sent"))  # only if our cover is on the book reader
+        return b.get("want_new_cover") is False and bool(b.get("sent"))
 
     def sync(self, only: str | None = None) -> dict:
-        """Make the book reader match your choices. Originals are backed up and every copy is verified."""
         reader = Path(self.data["last_import"]["reader"])
         if not (reader / ".kobo").exists():
             return {"skipped": "book reader not connected"}
@@ -1316,7 +1203,6 @@ class Library:
         return res
 
     def use_own_cover(self, bid: str):
-        """Take the cover image already inside an EPUB and make it the book reader-visible first page."""
         c = self.cover_bytes(bid, ignore_custom=True)
         if not c:
             raise ValueError("this book has no cover image inside")
@@ -1347,7 +1233,6 @@ class Library:
         return csv_path, json_path
 
 
-# --------------------------------------------------------------------------- Online lookup
 
 def _get(url: str, timeout=15) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -1356,7 +1241,6 @@ def _get(url: str, timeout=15) -> bytes:
 
 
 def openlibrary_search(title: str, author: str | None, limit: int = 8) -> list[dict]:
-    """Search Open Library; return candidates with title, authors, year, cover URL."""
     params = {"title": title, "limit": str(limit),
               "fields": "title,author_name,first_publish_year,cover_i,key"}
     if author:
@@ -1400,16 +1284,15 @@ def _score(cand_title: str, cand_authors: list[str], title: str, author: str | N
     want, got = _words(title.split(":")[0]), _words(cand_title.split(":")[0])
     if not want or not got:
         return 0
-    compact = lambda ws: "".join(sorted(ws))
     joined_want = "".join(_words_ordered(title.split(":")[0]))
     joined_got = "".join(_words_ordered(cand_title.split(":")[0]))
-    if joined_want == joined_got:          # "Call of the Wild" == "The Call of the Wild"
+    if joined_want == joined_got:
         overlap, extra = 1.0, 0.0
     else:
         overlap = len(want & got) / len(want)
         extra = len(got - want) / max(1, len(got))
     if overlap < 0.7:
-        return -10                          # a different book
+        return -10
     score = overlap * 3 - extra
     if author:
         last = author.split()[-1].lower()
@@ -1419,7 +1302,7 @@ def _score(cand_title: str, cand_authors: list[str], title: str, author: str | N
             score -= 2
     if NOT_THE_BOOK.search(cand_title) and not NOT_THE_BOOK.search(title):
         score -= 5
-    score += min(editions, 50) / 50  # well-known editions first
+    score += min(editions, 50) / 50
     return score
 
 
@@ -1458,8 +1341,6 @@ def _google_search(title: str, author: str | None) -> list[dict]:
 
 
 def find_covers(title: str, author: str | None, limit: int = 6) -> list[dict]:
-    """Search Open Library and Google Books with a few spellings of the title, drop summaries/study
-    guides and other books, and return the best matches first."""
     short = title.split(":")[0].strip()
     variants = {short}
     words = short
@@ -1485,13 +1366,12 @@ def find_covers(title: str, author: str | None, limit: int = 6) -> list[dict]:
             continue
         seen.add(c["cover_url"])
         c["score"] = round(_score(c["title"], c["authors"], title, author, c["editions"]), 2)
-        if c["score"] >= 2:  # must clearly be this book (title words + right author)
+        if c["score"] >= 2:
             ranked.append(c)
     return ranked[:limit]
 
 
 def openlibrary_details(title: str, author: str | None, isbn: str | None = None) -> dict:
-    """Publisher, first year, place, page count and cover of the best Open Library match."""
     fields = "title,author_name,first_publish_year,publisher,publish_place,number_of_pages_median,cover_i,key,isbn"
     params = {"fields": fields, "limit": "5"}
     if isbn:
@@ -1517,7 +1397,6 @@ def openlibrary_details(title: str, author: str | None, isbn: str | None = None)
 
 
 def wikidata_author_country(name: str) -> dict:
-    """Country of citizenship of a person on Wikidata, with ISO code for the flag."""
     api = "https://www.wikidata.org/w/api.php?"
     hits = json.loads(_get(api + urllib.parse.urlencode(
         {"action": "wbsearchentities", "search": name, "language": "en", "type": "item",
@@ -1532,13 +1411,13 @@ def wikidata_author_country(name: str) -> dict:
         return [c["mainsnak"].get("datavalue", {}).get("value", {}).get("id")
                 for c in ent.get("claims", {}).get(prop, [])]
 
-    for qid in ids:  # first search hit that is a human with a citizenship
+    for qid in ids:
         ent = ents.get(qid, {})
         if "Q5" in claim_ids(ent, "P31"):
             countries = [c for c in claim_ids(ent, "P27") if c]
             if not countries:
                 return {"country": None, "author_qid": qid}
-            cid = countries[-1]  # latest listed citizenship
+            cid = countries[-1]
             c = json.loads(_get(api + urllib.parse.urlencode(
                 {"action": "wbgetentities", "ids": cid, "props": "claims|labels", "languages": "en",
                  "format": "json"})))["entities"][cid]
@@ -1552,13 +1431,12 @@ def download_image(url: str) -> tuple[bytes, str]:
                            "https://books.googleusercontent.com/")):
         raise ValueError("only Open Library and Google Books cover URLs are allowed")
     data = _get(url)
-    if len(data) < 1000:  # Open Library returns a tiny placeholder for missing images
+    if len(data) < 1000:
         raise ValueError("no image at that URL")
     ext = ".png" if data[:8] == b"\x89PNG\r\n\x1a\n" else ".jpg"
     return data, ext
 
 
-# --------------------------------------------------------------------------- Text cover
 
 FONT_CANDIDATES = {
     True: ["/System/Library/Fonts/Supplemental/Georgia Bold.ttf", "/Library/Fonts/Georgia Bold.ttf", r"C:\Windows\Fonts\georgiab.ttf",
@@ -1591,14 +1469,11 @@ def _wrap(draw, text, font, width):
 
 
 def make_banded_cover(picture: bytes, title: str, authors: list[str], size=(1264, 1680)) -> bytes:
-    """Top: the original cover picture. Bottom: white band with the title and author in large type,
-    so the book is recognisable and readable as a small e-ink thumbnail."""
     from PIL import Image, ImageDraw
     W, H = size
     img = Image.new("RGB", size, "white")
     band_top = int(H * 0.58)
     pic = Image.open(io.BytesIO(picture)).convert("RGB")
-    # cover the top area (crop to fill, keep the centre)
     tw, th = W, band_top
     f = max(tw / pic.width, th / pic.height)
     pic = pic.resize((int(pic.width * f) + 1, int(pic.height * f) + 1), Image.LANCZOS)
@@ -1630,7 +1505,6 @@ def make_banded_cover(picture: bytes, title: str, authors: list[str], size=(1264
 
 
 def make_text_cover(title: str, authors: list[str], size=(1264, 1680)) -> bytes:
-    """Plain white cover with the title and author: crisp on e-ink, easy to read as a thumbnail."""
     from PIL import Image, ImageDraw
     W, H = size
     img = Image.new("RGB", size, "white")
@@ -1639,7 +1513,6 @@ def make_text_cover(title: str, authors: list[str], size=(1264, 1680)) -> bytes:
     main, _, sub = title.partition(": ")
     if not sub and len(title) > 60 and " - " in title:
         main, _, sub = title.partition(" - ")
-    # main title: largest size that fits in ~45% of the height
     for fs in range(int(W * 0.12), 40, -6):
         font = _font(fs)
         lines = _wrap(d, main, font, W - 2 * margin)

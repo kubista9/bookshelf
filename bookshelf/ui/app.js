@@ -35,11 +35,10 @@ function statusLine(b){
   if (b.status==="finished") return ["finished", "Finished"];
   return ["", "Unread"];
 }
-// every change bookshelf made (or will make) to a book, in words
 function changes(b){
   const c = [];
   if (b.delete) c.push("Will be deleted");
-  if (b.new_book) c.push(b.from_mobi ? "New book (converted from MOBI)" : "New book");
+  if (b.new_book) c.push("New book");
   if (b.new_cover) c.push(b.cover_source==="online" ? "New original cover" : b.cover_source==="uploaded" ? "Uploaded cover" : "Generated cover");
   else if (b.cover_pending) c.push("Original cover");
   for (const x of b.conversions) c.push(`${x.label} copy`);
@@ -96,7 +95,7 @@ function status(s){
   $("#msg").innerHTML = s.message ? msgHtml(s.message) : note;
   const miss = s.missing || [];
   $("#missing").style.display = miss.length ? "" : "none";
-  const what = {"pypdf": "read your PDFs", "Pillow": "make covers", "mobi": "convert MOBI books"};
+  const what = {"pypdf": "read your PDFs", "Pillow": "make covers"};
   $("#missing").innerHTML = miss.length ? `<b>bookshelf can't ${miss.map(m => what[m] || m).join(" or ")} yet</b> – a helper is missing on this Mac (${miss.join(", ")}) and installing it automatically didn't work. In Terminal, run <code>python3 -m pip install --user ${miss.join(" ")}</code> and bookshelf restarts by itself.` : "";
   $("#syncBtn").disabled = !s.connected || !!s.busy || !pend;
   $("#syncBtn").textContent = pend ? `Apply to book reader (${pend})` : "Apply to book reader";
@@ -114,7 +113,7 @@ async function load(){
 async function poll(){
   try {
     const s = await (await fetch("/api/status")).json();
-    if (boot && s.boot !== boot) { location.reload(); return; }  // bookshelf was updated: show the new version
+    if (boot && s.boot !== boot) { location.reload(); return; }
     boot = s.boot;
     if (s.version !== version) await load(); else status(s);
   } catch(e) {}
@@ -131,8 +130,8 @@ function openPanel(id){
   $("#pReader").innerHTML = b.reader_thumb ? `<img src="/reader-thumb/${b.id}?t=${bust}" alt="">` : `<div class="ph">${b.new_book_pending ? "Not on your book reader yet" : "Not drawn by the book reader yet"}</div>`;
   $("#pNewBook").style.display = b.new_book ? "" : "none";
   $("#pNewBook").innerHTML = !b.new_book ? "" : b.new_book_pending
-    ? `New book${b.from_mobi ? " (converted from MOBI, because the book reader can't open MOBI)" : ""} – it is copied to your book reader when you click “Apply to book reader”. <button class="linkbtn" id="removeBtn">Don't add it</button>`
-    : `You added this book with bookshelf${b.from_mobi ? " (converted from MOBI)" : ""}. It is on your book reader.`;
+    ? `New book – it is copied to your book reader when you click “Apply to book reader”. <button class="linkbtn" id="removeBtn">Don't add it</button>`
+    : `You added this book with bookshelf. It is on your book reader.`;
   $("#pNew").innerHTML = b.new_cover && b.file_cover ? `<img src="/cover/${b.id}?t=${bust}" alt="">` : `<div class="ph">Generate one, find one online, or drop / paste an image here</div>`;
   $("#pNewCap").textContent = b.new_cover ? "New cover" : "New cover (drop or paste an image here too)";
   $("#actBtn").innerHTML = b.new_cover ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>Original</span>` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Generate</span>`;
@@ -148,13 +147,12 @@ function openPanel(id){
   $("#delBtn").className = "tool " + (b.delete ? "t-orig" : "t-del");
   $("#delBtn").title = b.delete ? "Keep this book on your book reader" : b.new_book_pending ? "Don't add this book to your book reader" : "Delete this book from your book reader (when you click Apply to book reader)";
   for (const id of ["actBtn","findBtn","upBtn","convBtn"]) $("#"+id).disabled = b.delete || (id==="convBtn" && !ct.length);
-  const mobi = b.format === "mobi";
-  $("#choiceBox").style.display = "";   // damaged files: only Delete; MOBI: Convert and Delete
+  $("#choiceBox").style.display = "";
   document.querySelector("#panel .btnrow").style.display = "";
   for (const id of ["actBtn","findBtn","upBtn"]) $("#"+id).style.display = b.problem ? "none" : "";
-  $("#convBtn").parentElement.style.display = b.problem && !mobi ? "none" : "";
+  $("#convBtn").parentElement.style.display = b.problem ? "none" : "";
   $("#problem").style.display = b.problem ? "" : "none";
-  $("#problem").textContent = b.format==="mobi" ? "This is a MOBI file. The book reader can't open MOBI files, so this book can't be read on it yet. Choose “Convert to… EPUB” below, then click “Apply to book reader”." : "This file is damaged: " + (b.problem||"") + ". Download it again.";
+  $("#problem").textContent = b.format==="mobi" ? "This is a MOBI file. The book reader can't open MOBI files. Delete it with the Delete button, then add an EPUB or PDF of the book." : "This file is damaged: " + (b.problem||"") + ". Download it again.";
   if (!keepCands(id)) $("#cands").innerHTML = "";
   $("#pState").textContent = b.delete ? "This book is deleted from your book reader when you click “Apply to book reader”. bookshelf keeps a copy of the file." : (b.new_book_pending && !b.new_cover ? "" : !b.new_cover ? (b.cover_pending ? "Click “Apply to book reader” at the top to put the original cover back." : "Your book reader shows the book's own cover.")
     : b.on_reader ? "The new cover is on your book reader."
@@ -177,7 +175,7 @@ async function addBooks(files){
   const errs = []; let ok = 0;
   for (const [i, f] of files.entries()) {
     $("#msg").innerHTML = note = `<span class="muted">Adding ${files.length > 1 ? `${i+1} / ${files.length}: ` : ""}${esc(f.name)}…</span>`;
-    if (!/\.(epub|pdf|mobi|azw3?)$/i.test(f.name)) { errs.push(`${f.name}: not a book (EPUB, KEPUB, PDF or MOBI)`); continue; }
+    if (!/\.(epub|pdf)$/i.test(f.name)) { errs.push(`${f.name}: not a book (EPUB or PDF)`); continue; }
     const r = await fetch("/api/add-book", {method:"POST", headers:{"X-Bookshelf":"1", "X-Filename": encodeURIComponent(f.name)}, body: f});
     if (r.ok) ok++; else errs.push((await r.json()).error || f.name);
   }
@@ -188,8 +186,6 @@ async function addBooks(files){
 }
 $("#addBtn").onclick = () => $("#addFile").click();
 $("#addFile").onchange = e => { addBooks(e.target.files); e.target.value = ""; };
-// The overlay stays only while a file is dragged over the page: browsers keep sending "dragover",
-// so when those stop (file dragged away, drop cancelled, page re-drawn) it hides by itself.
 let dragTimer = null;
 const hasFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
 const hideDrop = () => { clearTimeout(dragTimer); $("#dropAll").classList.remove("on"); };
@@ -224,7 +220,7 @@ async function setDemo(on){
   showErr(""); $("#msg").innerHTML = `<span class="muted">${on ? "Starting the demo…" : "Leaving the demo…"}</span>`;
   const r = await fetch("/api/demo", {method:"POST", headers:{"Content-Type":"application/json","X-Bookshelf":"1"}, body:JSON.stringify({on})});
   if (!r.ok) { showErr((await r.json()).error); return; }
-  closePanel(); books = []; tab = "all";  // the page reloads by itself when bookshelf has restarted
+  closePanel(); books = []; tab = "all";
 }
 $("#exitDemoBtn").onclick = () => setDemo(false);
 $("#grid").addEventListener("click", e => { if (e.target.id === "demoBtn") { e.preventDefault(); setDemo(true); } });
@@ -259,7 +255,7 @@ $("#upFile").onchange = e => { uploadCover(e.target.files[0]); e.target.value = 
 $("#pNew").addEventListener("dragover", e => { e.preventDefault(); e.currentTarget.classList.add("drop"); });
 $("#pNew").addEventListener("dragleave", e => e.currentTarget.classList.remove("drop"));
 $("#pNew").addEventListener("drop", e => { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.remove("drop"); hideDrop(); uploadCover(e.dataTransfer.files[0]); });
-document.addEventListener("paste", e => {   // paste a screenshot while a book is open
+document.addEventListener("paste", e => {
   if (!current || !$("#panel").classList.contains("open")) return;
   const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
   if (item) { e.preventDefault(); uploadCover(item.getAsFile()); }

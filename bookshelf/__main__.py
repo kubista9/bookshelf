@@ -1,4 +1,12 @@
-"""bookshelf - a tiny local "Calibre" proof of concept for a book reader.
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+from . import core
+from .server import autofix, serve
+
+USAGE = """bookshelf - a tiny local "Calibre" proof of concept for a book reader.
 
 Usage:
   python3 -m bookshelf import  [--reader PATH]                  # back up reading DB + copy books (read-only on the book reader)
@@ -11,17 +19,10 @@ Usage:
   python3 -m bookshelf serve   [--port 8765]                    # web UI
 Add --library PATH to use another workspace folder (default: ./library).
 """
-import argparse
-import logging
-import sys
-from pathlib import Path
-
-from . import core
-from .server import autofix, serve
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="bookshelf", description=__doc__,
+    ap = argparse.ArgumentParser(prog="bookshelf", description=USAGE,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["import", "report", "autofix", "build", "export", "serve", "enrich", "flagged"])
     ap.add_argument("--reader", "--kobo", dest="reader", default=None, help="where the book reader is mounted; found automatically if not given (--kobo also works)")
@@ -32,7 +33,7 @@ def main(argv=None):
     ap.add_argument("--again", action="store_true", help="enrich: also books looked up before")
     ap.add_argument("--only", choices=["pdf", "epub"], help="autofix/build: only this format")
     a = ap.parse_args(argv)
-    logging.getLogger("pypdf").setLevel(logging.ERROR)  # hide noisy warnings about slightly broken PDFs
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
     lib = core.Library(Path(a.library))
 
     if a.command == "import":
