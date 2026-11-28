@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bookshelf</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>bookshelf</h1>
+    <div class="readerbar"><code id="readerPath" style="display:none"></code><span class="conn"><span class="dot" id="dot"></span><span id="readerText"></span></span><button class="sync" id="syncBtn">Apply to book reader</button><button class="sync" id="exitDemoBtn" style="display:none" title="Go back to your own Kobo and library">Exit demo</button><button class="sync" id="ejectBtn" style="display:none" title="Safely eject the book reader so you can unplug it">Eject</button>
+      <button class="sync" id="resetBtn" style="display:none" title="Delete everything bookshelf stored, to start from scratch">Start over</button></div>
+    <input type="text" id="search" placeholder="Search title or author">
+  </div>
+  <div class="row">
+    <div class="tabs" id="tabs"><button data-t="all" class="on">All</button><button data-t="changes">Changes</button></div>
+    <button class="addbtn" id="addBtn" title="Add EPUB, KEPUB, PDF or MOBI books to your book reader – or drag them onto this page">Add books +</button>
+    <input type="file" id="addFile" accept=".epub,.pdf,.mobi,.azw3,.azw" multiple style="display:none">
+    <select id="status" title="Show only">
+      <option value="">All books</option><option value="reading">Reading</option><option value="finished">Finished</option>
+      <option value="unread">Unread</option><option value="pdf">PDFs</option>
+    </select>
+    <span class="msg" id="msg"></span>
+  </div>
+</header>
+<div id="demoBar" style="display:none;margin:14px 24px 0;padding:10px 14px;border:1px solid #f2c391;background:#fdf3e7;border-radius:8px;font-size:13px"></div>
+<div id="missing" style="display:none;margin:14px 24px 0;padding:12px 14px;border:1px solid #f0d58a;background:#fff8e1;border-radius:8px;font-size:13px"></div>
+<main id="grid"></main>
+<div id="dropAll">Drop to add to your book reader<small>EPUB, KEPUB, PDF or MOBI · copied when you click “Apply to book reader”</small></div>
+
+<aside id="panel">
+  <button class="close" id="closeBtn">Close</button>
+  <h2 id="pTitle"></h2>
+  <div class="sub" id="pSub"></div>
+  <div class="two">
+    <div><div class="cover" id="pReader"></div><div class="cap">Now on your book reader</div></div>
+    <div><div class="cover" id="pNew"></div><div class="cap" id="pNewCap">New cover</div></div>
+  </div>
+  <div id="choiceBox">
+    <div class="btnrow">
+      <button class="tool primary" id="actBtn"></button>
+      <button class="tool t-search" id="findBtn" title="Search Open Library and Google Books for this book's real cover"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span>Search</span></button>
+      <button class="tool t-up" id="upBtn" title="Use your own image: pick a file, drop it on the New cover box, or paste a screenshot (Cmd+V)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg><span>Upload</span></button>
+      <div class="convwrap"><button class="tool t-conv" id="convBtn" title="Make a copy of this book in another format"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13l-3-3"/><path d="M20 17H7l3 3"/></svg><span>Convert</span></button><div id="convMenu"></div></div>
+      <button class="tool t-del" id="delBtn"></button>
+    </div>
+    <input type="file" id="upFile" accept="image/*" style="display:none">
+    <div class="cands" id="cands"></div>
+    <div class="hint" id="pState"></div>
+  </div>
+  <div class="hint" id="pNewBook" style="display:none"></div>
+  <div class="problem" id="problem" style="display:none"></div>
+  <table class="info" id="info"></table>
+</aside>
+
+<script src="/app.js"></script>
+</body>
+</html>

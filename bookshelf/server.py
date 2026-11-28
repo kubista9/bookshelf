@@ -16,7 +16,12 @@ from pathlib import Path
 from . import convert as conv
 from . import core
 
-UI = (Path(__file__).parent / "ui.html").read_text(encoding="utf-8")
+UI_DIR = Path(__file__).parent / "ui"
+UI_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+}
 LOCK = threading.RLock()
 CACHE = {}
 BOOT = str(time.time())  # changes on every (re)start, so open pages reload themselves
@@ -266,8 +271,9 @@ def make_handler(lib: core.Library):
 
         def do_GET(self):
             u = urllib.parse.urlparse(self.path)
-            if u.path == "/":
-                return self._send(200, UI, "text/html; charset=utf-8")
+            if u.path in UI_FILES:
+                name, ctype = UI_FILES[u.path]
+                return self._send(200, (UI_DIR / name).read_bytes(), ctype)
             if u.path == "/api/status":
                 return self._send(200, {**STATE})
             if u.path == "/api/books":
@@ -452,7 +458,7 @@ def watch_code(httpd):
     import sys
     pkg = Path(__file__).parent
     def snapshot():
-        return {p: p.stat().st_mtime for p in pkg.glob("*.py")} | {pkg / "ui.html": (pkg / "ui.html").stat().st_mtime}
+        return {p: p.stat().st_mtime for p in [*pkg.glob("*.py"), *pkg.glob("ui/*")]}
     before = snapshot()
     while True:
         time.sleep(1.5)
