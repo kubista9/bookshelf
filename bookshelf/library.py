@@ -411,7 +411,11 @@ class Library:
         orig = self.ws / "originals" / rel
         if not orig.exists():
             orig.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dst, orig)
+            tmp = orig.with_name(orig.name + ".tmp")
+            shutil.copy2(dst, tmp)
+            if md5(tmp) != md5(dst):
+                raise IOError("the backup of the original did not verify, so the book was not changed")
+            os.replace(tmp, orig)
         shutil.copyfile(out, dst)
         if md5(dst) != md5(out):
             raise IOError("copy on the book reader does not match; the original is in " + str(orig))

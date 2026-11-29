@@ -259,7 +259,16 @@ def make_handler(lib: Library):
             self.end_headers()
             self.wfile.write(body)
 
+        def _bad_host(self):
+            port = self.server.server_address[1]
+            if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return False
+            self._send(403, {"error": "wrong host"})
+            return True
+
         def do_GET(self):
+            if self._bad_host():
+                return
             u = urllib.parse.urlparse(self.path)
             if u.path in UI_FILES:
                 name, ctype = UI_FILES[u.path]
@@ -295,6 +304,8 @@ def make_handler(lib: Library):
             return self._send(404, {"error": "not found"})
 
         def do_POST(self):
+            if self._bad_host():
+                return
             if self.headers.get("X-Bookshelf") != "1":
                 return self._send(403, {"error": "missing header"})
             n = int(self.headers.get("Content-Length") or 0)

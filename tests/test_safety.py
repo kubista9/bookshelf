@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import http.client
+import shutil
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from bookshelf import convert
+from bookshelf.library import Library
+from bookshelf.server import make_handler
+
+
+class SafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_host_check(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Library(self.root / "lib")))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+
+        def call(method, host):
+            c = http.client.HTTPConnection("127.0.0.1", port)
+            c.putrequest(method, "/api/reset" if method == "POST" else "/api/status", skip_host=True)
+            c.putheader("Host", host)
+            c.putheader("X-Bookshelf", "1")
+            c.putheader("Content-Length", "0")
+            c.endheaders()
+            code = c.getresponse().status
+            c.close()
+            return code
+        self.assertEqual(call("GET", f"127.0.0.1:{port}"), 200)
+        self.assertEqual(call("GET", f"evil.example:{port}"), 403)
+        self.assertEqual(call("POST", f"evil.example:{port}"), 403)
+
+    def test_epub_scripts_removed(self):
+        epub = self.root / "b.epub"
+        convert.build_epub(epub, "T", ["A"], [("c", "<p>hi</p><script>alert(1)</script>")])
+        seen = {}
+
+        def fake_run(args, **kw):
+            seen["args"] = args
+            seen["page"] = Path(args[-1].removeprefix("file://")).read_text(encoding="utf-8")
+            pdf = next(a for a in args if a.startswith("--print-to-pdf="))
+            Path(pdf.split("=", 1)[1]).write_bytes(b"x" * 2000)
+        with mock.patch.object(convert.subprocess, "run", fake_run), mock.patch.object(convert, "_chrome", lambda: "chrome"):
+            convert.epub_to_pdf(epub, self.root / "o.pdf", "T")
+        self.assertIn("hi", seen["page"])
+        self.assertNotIn("<script", seen["page"])
+        self.assertNotIn("--allow-file-access-from-files", seen["args"])
+
+    def test_backup_verified(self):
+        reader = self.root / "reader"
+        (reader / ".kobo").mkdir(parents=True)
+        (reader / ".kobo/KoboReader.sqlite").write_bytes(b"")
+        (reader / "b.epub").write_bytes(b"old")
+        lib = Library(self.root / "lib")
+        lib.data["last_import"] = {"reader": str(reader)}
+        lib.books["x"] = {"device_path": "b.epub"}
+        (lib.ws / "out").mkdir(parents=True, exist_ok=True)
+        (lib.ws / "out/b.epub").write_bytes(b"new")
+
+        def truncated(src, dst):
+            Path(dst).write_bytes(b"o")
+        with mock.patch.object(shutil, "copy2", truncated):
+            with self.assertRaises(IOError):
+                lib.send_to_reader("x")
+        self.assertEqual((reader / "b.epub").read_bytes(), b"old")
+        self.assertFalse((lib.ws / "originals/b.epub").exists())
+
+        lib.send_to_reader("x")
+        self.assertEqual((lib.ws / "originals/b.epub").read_bytes(), b"old")
+        self.assertEqual((reader / "b.epub").read_bytes(), b"new")
+        self.assertEqual(list(lib.ws.rglob("*.tmp")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
