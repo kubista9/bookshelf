@@ -8,6 +8,8 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from bookshelf import convert
 from bookshelf.library import Library
@@ -50,7 +52,7 @@ class SafetyTests(unittest.TestCase):
 
         def fake_run(args, **kw):
             seen["args"] = args
-            seen["page"] = Path(args[-1].removeprefix("file://")).read_text(encoding="utf-8")
+            seen["page"] = Path(url2pathname(urlparse(args[-1]).path)).read_text(encoding="utf-8")
             pdf = next(a for a in args if a.startswith("--print-to-pdf="))
             Path(pdf.split("=", 1)[1]).write_bytes(b"x" * 2000)
         with mock.patch.object(convert.subprocess, "run", fake_run), mock.patch.object(convert, "_chrome", lambda: "chrome"):
