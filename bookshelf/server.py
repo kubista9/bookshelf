@@ -9,7 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import convert as conv
-from . import core
+from .catalog import download_image, find_covers, flag_emoji, openlibrary_search
+from .library import Library
+from .readers import ReaderAdapter
 
 UI_DIR = Path(__file__).parent / "ui"
 UI_FILES = {
@@ -53,11 +55,11 @@ def info_view(b: dict) -> dict:
         "place": on.get("place"),
         "language": loc.get("language"), "isbn": loc.get("isbn"),
         "description": (loc.get("description") or "")[:500],
-        "country": ac.get("country"), "flag": core.flag_emoji(ac.get("iso")),
+        "country": ac.get("country"), "flag": flag_emoji(ac.get("iso")),
     }
 
 
-def book_view(lib: core.Library, b: dict) -> dict:
+def book_view(lib: Library, b: dict) -> dict:
     r = b.get("reading") or {}
     bid = b["id"]
     return {
@@ -86,7 +88,7 @@ def book_view(lib: core.Library, b: dict) -> dict:
     }
 
 
-def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = False):
+def sync_now(lib: Library, reader: str, full_import: bool, apply: bool = False):
     with LOCK:
         STATE["busy"] = "Reading your book reader…"
         bump()
@@ -117,7 +119,7 @@ def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = Fa
             bump()
 
 
-def eject(adapter: core.ReaderAdapter) -> tuple[int, dict]:
+def eject(adapter: ReaderAdapter) -> tuple[int, dict]:
     import os
     import subprocess
     import sys
@@ -208,7 +210,7 @@ def switch_demo(on: bool):
         os.execv(sys.executable, [sys.executable, "-m", "bookshelf"] + args)
 
 
-def watch_reader(lib: core.Library, auto: bool):
+def watch_reader(lib: Library, auto: bool):
     import os
     first = True
     while True:
@@ -240,7 +242,7 @@ def watch_reader(lib: core.Library, auto: bool):
         time.sleep(3)
 
 
-def make_handler(lib: core.Library):
+def make_handler(lib: Library):
     class H(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -279,7 +281,7 @@ def make_handler(lib: core.Library):
             if m and m.group(1) in lib.books:
                 b = lib.books[m.group(1)]
                 try:
-                    found = core.find_covers(b["title"], (b.get("authors") or [None])[0])
+                    found = find_covers(b["title"], (b.get("authors") or [None])[0])
                 except Exception as e:
                     return self._send(502, {"error": f"Could not reach the cover search ({e})"})
                 return self._send(200, {"results": found})
@@ -408,7 +410,7 @@ def make_handler(lib: core.Library):
             if m and m.group(1) in lib.books:
                 bid = m.group(1)
                 try:
-                    data, ext = core.download_image(body.get("url", ""))
+                    data, ext = download_image(body.get("url", ""))
                     with LOCK:
                         lib.set_cover(bid, data, ext, source="online")
                         b = lib.books[bid]
@@ -467,7 +469,7 @@ def watch_code(httpd):
                 os.execv(sys.executable, [sys.executable, "-m", "bookshelf"] + sys.argv[1:])
 
 
-def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_browser: bool = False):
+def serve(lib: Library, port: int = 8765, reader: str | None = None, open_browser: bool = False):
     import os
     import socket
     import webbrowser
@@ -511,13 +513,13 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
         pass
 
 
-def autofix(lib: core.Library, bid: str, online: bool = True) -> str:
+def autofix(lib: Library, bid: str, online: bool = True) -> str:
     b = lib.books[bid]
     if online:
         try:
-            for c in core.openlibrary_search(b["title"], (b.get("authors") or [None])[0], limit=5):
+            for c in openlibrary_search(b["title"], (b.get("authors") or [None])[0], limit=5):
                 if c["cover_url"]:
-                    data, ext = core.download_image(c["cover_url"])
+                    data, ext = download_image(c["cover_url"])
                     lib.set_cover(bid, data, ext, source="online")
                     return "online"
         except Exception:

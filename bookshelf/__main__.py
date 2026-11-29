@@ -3,7 +3,8 @@ import logging
 import sys
 from pathlib import Path
 
-from . import core
+from .catalog import flag_emoji
+from .library import Library
 from .server import autofix, serve
 
 USAGE = """bookshelf - a tiny local "Calibre" proof of concept for a book reader.
@@ -35,7 +36,7 @@ def main(argv=None):
     ap.add_argument("--only", choices=["pdf", "epub"], help="autofix/build: only this format")
     a = ap.parse_args(argv)
     logging.getLogger("pypdf").setLevel(logging.ERROR)
-    lib = core.Library(Path(a.library))
+    lib = Library(Path(a.library))
 
     if a.command == "import":
         reader = Path(a.reader) if a.reader else lib.adapter.find_connected()
@@ -81,7 +82,7 @@ def main(argv=None):
             try:
                 r = lib.enrich(bid)
                 c = (r.get("author_country") or {})
-                print(f"ok   {b['title'][:50]:50} {r.get('year') or '':5} {core.flag_emoji(c.get('iso'))} {c.get('country') or ''}")
+                print(f"ok   {b['title'][:50]:50} {r.get('year') or '':5} {flag_emoji(c.get('iso'))} {c.get('country') or ''}")
                 n += 1
             except Exception as e:
                 print(f"FAIL {b['title'][:50]:50} {str(e)[:60]}")

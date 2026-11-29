@@ -6,7 +6,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from bookshelf.core import Library
+from bookshelf.library import Library
 from bookshelf.readers import KoboReader
 
 
