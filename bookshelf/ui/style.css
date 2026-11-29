@@ -96,10 +96,8 @@
   .close { float:right; border:1px solid var(--line); background:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; }
   .bar { width:260px; height:6px; background:#e3e1dc; border-radius:3px; margin:12px auto 0; overflow:hidden; }
   .bar i { display:block; height:100%; background:var(--accent); transition:width .4s; }
-  .demoline { margin-top:22px; white-space:nowrap; }
-  .demoline .q { margin-bottom:6px; }
-  #demoBtn, .textlink { color:#b4570b; font-weight:600; text-decoration:none; border-bottom:1px solid transparent; transition:border-color .15s, color .15s; }
-  #demoBtn:hover, .textlink:hover { color:#8f4307; border-bottom-color:currentColor; }
-  .demoline .or { margin:0 8px; color:var(--muted); }
+  .freebook { margin-top:22px; white-space:nowrap; }
+  .textlink { color:#b4570b; font-weight:600; text-decoration:none; border-bottom:1px solid transparent; transition:border-color .15s, color .15s; }
+  .textlink:hover { color:#8f4307; border-bottom-color:currentColor; }
   .group { grid-column:1/-1; font-size:13px; font-weight:600; color:var(--muted); border-bottom:1px solid var(--line); padding-bottom:6px; margin-top:6px; }
   .empty { grid-column:1/-1; color:var(--muted); text-align:center; padding:60px; }

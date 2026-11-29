@@ -9,7 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import convert as conv
-from . import core
+from .catalog import download_image, find_covers, flag_emoji, openlibrary_search
+from .library import Library
+from .readers import ReaderAdapter
 
 UI_DIR = Path(__file__).parent / "ui"
 UI_FILES = {
@@ -21,7 +23,7 @@ LOCK = threading.RLock()
 CACHE = {}
 BOOT = str(time.time())
 HTTPD = None
-STATE = {"demo": False, "real_reader_plugged": False, "boot": BOOT, "progress": None, "version": 0, "reader": "", "connected": False, "busy": None, "last_sync": None, "message": "", "missing": []}
+STATE = {"boot": BOOT, "progress": None, "version": 0, "reader": "", "connected": False, "busy": None, "last_sync": None, "message": "", "missing": []}
 
 
 def missing_parts() -> list[str]:
@@ -53,11 +55,11 @@ def info_view(b: dict) -> dict:
         "place": on.get("place"),
         "language": loc.get("language"), "isbn": loc.get("isbn"),
         "description": (loc.get("description") or "")[:500],
-        "country": ac.get("country"), "flag": core.flag_emoji(ac.get("iso")),
+        "country": ac.get("country"), "flag": flag_emoji(ac.get("iso")),
     }
 
 
-def book_view(lib: core.Library, b: dict) -> dict:
+def book_view(lib: Library, b: dict) -> dict:
     r = b.get("reading") or {}
     bid = b["id"]
     return {
@@ -86,7 +88,7 @@ def book_view(lib: core.Library, b: dict) -> dict:
     }
 
 
-def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = False):
+def sync_now(lib: Library, reader: str, full_import: bool, apply: bool = False):
     with LOCK:
         STATE["busy"] = "Reading your book reader…"
         bump()
@@ -117,7 +119,7 @@ def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = Fa
             bump()
 
 
-def eject() -> tuple[int, dict]:
+def eject(adapter: ReaderAdapter) -> tuple[int, dict]:
     import os
     import subprocess
     import sys
@@ -127,7 +129,7 @@ def eject() -> tuple[int, dict]:
         return 409, {"error": "No book reader connected"}
     reader = STATE["reader"]
     if not os.path.ismount(reader):
-        return 409, {"error": "This is a folder, not a plugged-in book reader (demo mode) – nothing to eject"}
+        return 409, {"error": "This is a folder, not a plugged-in book reader – nothing to eject"}
     err = ""
     with LOCK:
         try:
@@ -151,7 +153,7 @@ def eject() -> tuple[int, dict]:
                     break
             if sys.platform == "win32" and not err:
                 for _ in range(20):
-                    if not (Path(reader) / ".kobo").exists():
+                    if not adapter.is_connected(Path(reader)):
                         break
                     time.sleep(0.5)
                 else:
@@ -165,65 +167,17 @@ def eject() -> tuple[int, dict]:
     return 200, {"ejected": True}
 
 
-def switch_demo(on: bool):
-    import json as _json
-    import os
-    import shutil
-    import subprocess
-    import sys
-    import tempfile
-    root = Path(__file__).resolve().parent.parent
-    if on:
-        os.environ.setdefault("BOOKSHELF_REAL_ARGV", _json.dumps(sys.argv[1:]))
-        built = root / "demo" / "KOBOeReader"
-        books = root / "demo" / "books"
-        newest = max((p.stat().st_mtime for p in books.glob("*") if p.is_file()), default=0)
-        if not built.exists() or newest > built.stat().st_mtime:
-            subprocess.run([sys.executable, str(root / "scripts" / "make_demo.py")], check=True, capture_output=True)
-        base = Path(tempfile.gettempdir()) / "bookshelf-sample"
-        shutil.rmtree(base, ignore_errors=True)
-        shutil.copytree(built, base / "KOBOeReader")
-        args, skip = [], False
-        for a in _json.loads(os.environ["BOOKSHELF_REAL_ARGV"]):
-            if skip:
-                skip = False
-                continue
-            if a in ("--reader", "--kobo", "--library"):
-                skip = True
-                continue
-            if a != "--open":
-                args.append(a)
-        args += ["--reader", str(base / "KOBOeReader"), "--library", str(base / "library")]
-        os.environ["BOOKSHELF_DEMO"] = "1"
-    else:
-        args = [a for a in _json.loads(os.environ.get("BOOKSHELF_REAL_ARGV") or '["serve"]') if a != "--open"]
-        os.environ.pop("BOOKSHELF_DEMO", None)
-        os.environ.pop("BOOKSHELF_REAL_ARGV", None)
-    os.environ["BOOKSHELF_NO_BROWSER"] = "1"
-    os.environ.pop("BOOKSHELF_RESTARTED", None)
-    time.sleep(0.3)
-    with LOCK:
-        if HTTPD:
-            HTTPD.server_close()
-        os.execv(sys.executable, [sys.executable, "-m", "bookshelf"] + args)
-
-
-def watch_reader(lib: core.Library, auto: bool):
+def watch_reader(lib: Library, auto: bool):
     import os
     first = True
     while True:
-        if STATE["demo"]:
-            real = core.find_reader() is not None
-            if real != STATE["real_reader_plugged"]:
-                STATE["real_reader_plugged"] = real
-                bump()
         if auto:
-            found = core.find_reader()
+            found = lib.adapter.find_connected()
             if found:
-                STATE["reader"] = found
+                STATE["reader"] = str(found)
             connected = found is not None
         else:
-            connected = (Path(STATE["reader"]) / ".kobo").exists()
+            connected = lib.adapter.is_connected(Path(STATE["reader"]))
         if connected != STATE["connected"]:
             STATE["connected"] = connected
             bump()
@@ -240,7 +194,7 @@ def watch_reader(lib: core.Library, auto: bool):
         time.sleep(3)
 
 
-def make_handler(lib: core.Library):
+def make_handler(lib: Library):
     class H(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -257,7 +211,16 @@ def make_handler(lib: core.Library):
             self.end_headers()
             self.wfile.write(body)
 
+        def _bad_host(self):
+            port = self.server.server_address[1]
+            if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return False
+            self._send(403, {"error": "wrong host"})
+            return True
+
         def do_GET(self):
+            if self._bad_host():
+                return
             u = urllib.parse.urlparse(self.path)
             if u.path in UI_FILES:
                 name, ctype = UI_FILES[u.path]
@@ -279,7 +242,7 @@ def make_handler(lib: core.Library):
             if m and m.group(1) in lib.books:
                 b = lib.books[m.group(1)]
                 try:
-                    found = core.find_covers(b["title"], (b.get("authors") or [None])[0])
+                    found = find_covers(b["title"], (b.get("authors") or [None])[0])
                 except Exception as e:
                     return self._send(502, {"error": f"Could not reach the cover search ({e})"})
                 return self._send(200, {"results": found})
@@ -293,6 +256,8 @@ def make_handler(lib: core.Library):
             return self._send(404, {"error": "not found"})
 
         def do_POST(self):
+            if self._bad_host():
+                return
             if self.headers.get("X-Bookshelf") != "1":
                 return self._send(403, {"error": "missing header"})
             n = int(self.headers.get("Content-Length") or 0)
@@ -357,21 +322,8 @@ def make_handler(lib: core.Library):
                     return self._send(400, {"error": f"couldn't use that image ({e})"})
                 return self._send(200, book_view(lib, lib.books[bid]))
             body = json.loads(raw or b"{}")
-            if path == "/api/demo":
-                on = bool(body.get("on"))
-                if on == STATE["demo"]:
-                    return self._send(200, {"demo": on})
-                if STATE["busy"]:
-                    return self._send(409, {"error": "Wait until bookshelf has finished"})
-                if on and STATE["connected"]:
-                    return self._send(409, {"error": "Eject your book reader first, then try the demo"})
-                root = Path(__file__).resolve().parent.parent
-                if on and not any((root / "demo" / "books").glob("*.*")):
-                    return self._send(409, {"error": "No sample books found in demo/books"})
-                threading.Thread(target=switch_demo, args=(on,), daemon=True).start()
-                return self._send(200, {"switching": True})
             if urllib.parse.urlparse(self.path).path == "/api/eject":
-                return self._send(*eject())
+                return self._send(*eject(lib.adapter))
             if urllib.parse.urlparse(self.path).path == "/api/reset":
                 if STATE["connected"]:
                     return self._send(409, {"error": "Eject the book reader first"})
@@ -408,7 +360,7 @@ def make_handler(lib: core.Library):
             if m and m.group(1) in lib.books:
                 bid = m.group(1)
                 try:
-                    data, ext = core.download_image(body.get("url", ""))
+                    data, ext = download_image(body.get("url", ""))
                     with LOCK:
                         lib.set_cover(bid, data, ext, source="online")
                         b = lib.books[bid]
@@ -467,11 +419,10 @@ def watch_code(httpd):
                 os.execv(sys.executable, [sys.executable, "-m", "bookshelf"] + sys.argv[1:])
 
 
-def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_browser: bool = False):
+def serve(lib: Library, port: int = 8765, reader: str | None = None, open_browser: bool = False):
     import os
     import socket
     import webbrowser
-    STATE["demo"] = bool(os.environ.get("BOOKSHELF_DEMO"))
     if os.environ.get("BOOKSHELF_RESTARTED") or os.environ.get("BOOKSHELF_NO_BROWSER"):
         open_browser = False
     url = f"http://127.0.0.1:{port}"
@@ -482,7 +433,7 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
                 webbrowser.open(url)
             return
     auto = reader is None
-    STATE["reader"] = reader or core.find_reader() or ""
+    STATE["reader"] = reader or str(lib.adapter.find_connected() or "")
     STATE["missing"] = missing_parts()
     tried_key = ",".join(STATE["missing"])
     if STATE["missing"] and os.environ.get("BOOKSHELF_TRIED_INSTALL") != tried_key:
@@ -511,13 +462,13 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
         pass
 
 
-def autofix(lib: core.Library, bid: str, online: bool = True) -> str:
+def autofix(lib: Library, bid: str, online: bool = True) -> str:
     b = lib.books[bid]
     if online:
         try:
-            for c in core.openlibrary_search(b["title"], (b.get("authors") or [None])[0], limit=5):
+            for c in openlibrary_search(b["title"], (b.get("authors") or [None])[0], limit=5):
                 if c["cover_url"]:
-                    data, ext = core.download_image(c["cover_url"])
+                    data, ext = download_image(c["cover_url"])
                     lib.set_cover(bid, data, ext, source="online")
                     return "online"
         except Exception:

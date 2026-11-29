@@ -3,7 +3,8 @@ import logging
 import sys
 from pathlib import Path
 
-from . import core
+from .catalog import flag_emoji
+from .library import Library
 from .server import autofix, serve
 
 USAGE = """bookshelf - a tiny local "Calibre" proof of concept for a book reader.
@@ -25,7 +26,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="bookshelf", description=USAGE,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["import", "report", "autofix", "build", "export", "serve", "enrich", "flagged"])
-    ap.add_argument("--reader", "--kobo", dest="reader", default=None, help="where the book reader is mounted; found automatically if not given (--kobo also works)")
+    ap.add_argument("--reader", "--kobo", dest="reader", default=None,
+                    help="where the book reader is mounted; found automatically if not given (--kobo is a legacy alias)")
     ap.add_argument("--library", default="library")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--offline", action="store_true", help="autofix: text covers only, no internet")
@@ -34,15 +36,15 @@ def main(argv=None):
     ap.add_argument("--only", choices=["pdf", "epub"], help="autofix/build: only this format")
     a = ap.parse_args(argv)
     logging.getLogger("pypdf").setLevel(logging.ERROR)
-    lib = core.Library(Path(a.library))
+    lib = Library(Path(a.library))
 
     if a.command == "import":
-        reader = a.reader or core.find_reader()
-        if not reader or not Path(reader).is_dir():
+        reader = Path(a.reader) if a.reader else lib.adapter.find_connected()
+        if not reader or not lib.adapter.is_connected(reader):
             sys.exit("Book reader not found. Plug it in, tap Connect, or pass --reader PATH.")
-        r = lib.import_from_reader(Path(reader))
+        r = lib.import_from_reader(reader)
         print(f"{r['books']} books on the book reader ({r['pdf']} PDF; {r['added']} new, {r['updated']} refreshed).")
-        print(f"Reading database backed up to: {r['db_backup'] or 'NOT FOUND (no .kobo/KoboReader.sqlite)'}")
+        print(f"Reading data backed up to: {r['db_backup'] or 'NOT FOUND'}")
         print("Nothing on the book reader was changed.")
     elif a.command == "report":
         rows = sorted(lib.books.values(), key=lambda b: (b.get("title") or "").lower())
@@ -80,7 +82,7 @@ def main(argv=None):
             try:
                 r = lib.enrich(bid)
                 c = (r.get("author_country") or {})
-                print(f"ok   {b['title'][:50]:50} {r.get('year') or '':5} {core.flag_emoji(c.get('iso'))} {c.get('country') or ''}")
+                print(f"ok   {b['title'][:50]:50} {r.get('year') or '':5} {flag_emoji(c.get('iso'))} {c.get('country') or ''}")
                 n += 1
             except Exception as e:
                 print(f"FAIL {b['title'][:50]:50} {str(e)[:60]}")

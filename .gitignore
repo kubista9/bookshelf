@@ -2,5 +2,5 @@ library/
 __pycache__/
 *.pyc
 .DS_Store
-demo/KOBOeReader/
 .vscode/
+LEARNING_NOTES.md

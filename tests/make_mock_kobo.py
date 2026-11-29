@@ -125,8 +125,8 @@ def main(root):
     con.execute("INSERT INTO ShelfContent VALUES ('Philosophy',?,'false')", (pid,))
     con.commit()
     con.close()
-    print("mock Kobo at", root)
+    print("mock Kobo reader at", root)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "/tmp/mockreader")
+    main(sys.argv[1] if len(sys.argv) > 1 else "/tmp/mock-kobo")

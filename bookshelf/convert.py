@@ -123,6 +123,7 @@ def epub_to_pdf(src: Path, dst: Path, title: str) -> Path:
             raw = path.read_text(encoding="utf-8", errors="ignore")
             body = re.search(r"<body[^>]*>(.*)</body>", raw, re.S | re.I)
             body = body.group(1) if body else raw
+            body = re.sub(r"<script\b.*?</script\s*>|<script\b[^>]*/>", "", body, flags=re.S | re.I)
             folder = posixpath.dirname(posixpath.join(base, href))
             body = re.sub(r'((?:src|xlink:href)=")(?!https?:|data:|/)([^"]+)"',
                           lambda mm: f'{mm.group(1)}{posixpath.normpath(posixpath.join(folder, mm.group(2)))}"', body)
@@ -137,7 +138,7 @@ def epub_to_pdf(src: Path, dst: Path, title: str) -> Path:
                         + "".join(parts) + "</body></html>", encoding="utf-8")
         out = work / "_book.pdf"
         subprocess.run([_chrome(), "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
-                        "--allow-file-access-from-files", f"--print-to-pdf={out}", page.as_uri()],
+                        f"--print-to-pdf={out}", page.as_uri()],
                        check=True, capture_output=True, timeout=600)
         if not out.exists() or out.stat().st_size < 1000:
             raise RuntimeError("Chrome did not produce a PDF")

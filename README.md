@@ -24,10 +24,34 @@ books the book reader can't open. Runs on your own computer: Python 3 + a local 
   so progress and highlights stay. Converted books are added as new files; nothing is overwritten.
 - Your library (`library/`) stays on your computer and is ignored by git.
 
+## Reader support
+
+bookshelf currently supports **Kobo only**. Kobo-specific discovery, reading-state import, and
+thumbnail handling live in `bookshelf/readers/kobo.py`; the rest of the library works through its
+reader-adapter interface. This keeps Kobo behaviour unchanged while giving another reader its own
+implementation boundary.
+
+Adding a reader means implementing the adapter contract in `bookshelf/readers/base.py` and adding a
+reader-specific fixture. It does not mean assuming that another reader stores progress, annotations,
+or cover images in the same way as Kobo.
+
+### Tested on
+
+| Book reader | macOS | Linux | Windows |
+|---|:---:|:---:|:---:|
+| Kobo | ✅ | ❌ | ❌ |
+| Kindle | ❌ | ❌ | ❌ |
+| PocketBook | ❌ | ❌ | ❌ |
+| Tolino | ❌ | ❌ | ❌ |
+| Boox | ❌ | ❌ | ❌ |
+| Nook | ❌ | ❌ | ❌ |
+
+✅ tested with a real book reader · ❌ not tested yet
 ## Run it
 
-- **With Claude Code:** open the project and ask Claude to "start bookshelf" (the skill in
-  `.claude/skills/bookshelf` runs `./scripts/start.sh`).
+- **With an AI coding agent:** open the project and ask it to "start bookshelf". The portable
+  skill in `.agents/skills/bookshelf` is discovered by Codex, Cursor, Gemini CLI, GitHub Copilot,
+  and OpenCode. Claude Code uses the synchronized copy in `.claude/skills/bookshelf`.
 - **macOS Finder:** double-click `Start bookshelf.command`.
 - **Windows:** double-click `Start bookshelf.bat` (needs Python 3 from python.org).
 - **Linux:** `./scripts/start.sh` (opens the browser with xdg-open), or `./Start bookshelf.command` from a terminal.
@@ -35,22 +59,9 @@ books the book reader can't open. Runs on your own computer: Python 3 + a local 
 
 Then open http://127.0.0.1:8765 and plug in your book reader.
 
-## Try it without a book reader (demo)
-
-With no book reader plugged in, click **Try it with sample books** on the start page (click **Exit demo**
-to go back). Or run it on its own port:
-
-```bash
-./scripts/demo.sh
-```
-
-Opens bookshelf on port 8766 with a fake book reader holding free programming books (*Pro Git*,
-*SICP*, *Eloquent JavaScript*, *Think Python*).
-
-Want more? [Standard Ebooks](https://standardebooks.org/ebooks) has thousands of free,
+[Standard Ebooks](https://standardebooks.org/ebooks) has thousands of free,
 public-domain classics with proper covers. Download the **Kobo** file (`.kepub.epub`) and copy it
-onto your book reader, or ask Claude to "find a free book" (see the skill). Every run starts
-fresh and your real library is not touched. Licences: `demo/LICENSES.md`.
+onto your book reader, or ask a compatible agent to "find a free book" (see the skill).
 
 ## Setup
 
@@ -94,12 +105,27 @@ Run `python3 -m bookshelf --help` for all commands.
   It misses when the title is messy (taken from the file name), when a summary or study guide has the
   same title, or when the book isn't in those catalogs. Then use **Upload** (drop or paste an image)
   or **Generate**. You always see a cover before it is used.
-- `tests/make_mock_reader.py` builds a fake book reader for testing: `python3 tests/make_mock_reader.py /tmp/mockreader`.
+- `tests/make_mock_kobo.py` builds a fake Kobo reader for testing:
+  `python3 tests/make_mock_kobo.py /tmp/mock-kobo`.
+
+## Contributing
+
+Issues and pull requests are welcome. For a bigger change, open an issue first.
+
+- Keep pull requests small and about one thing.
+- Run the tests: `python3 -m unittest discover -s tests`. Then try your change on a fake book reader:
+  `python3 tests/make_mock_kobo.py /tmp/mock-kobo` and
+  `python3 -m bookshelf serve --reader /tmp/mock-kobo --library /tmp/mock-library --port 8766`.
+- Keep the safety rules: nothing is written to the book reader before the user clicks *Apply to book reader*,
+  a different file on the book reader is never overwritten, and a book keeps its path (reading progress depends on it).
+
+## Support
+
+If bookshelf saves you some time, you can [buy me a coffee on Ko-fi](https://ko-fi.com/kubista9).
 
 ## License
 
-The code is under the [MIT License](LICENSE). The demo books in `demo/books/` are **not** MIT:
-they keep their own Creative Commons licences, listed in [`demo/LICENSES.md`](demo/LICENSES.md).
+The code is under the [MIT License](LICENSE).
 
 bookshelf is an independent project, not made, endorsed or supported by Rakuten Kobo Inc.
 Kobo is a trademark of Rakuten Kobo Inc., used here only to say which eReaders this works with.
