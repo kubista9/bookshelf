@@ -65,7 +65,7 @@ function render(){
     (!q || (b.title+" "+b.authors.join(" ")+" "+b.device_path).toLowerCase().includes(q)));
   if (!books.length) {
     const pr = lastStatus.progress;
-    $("#grid").innerHTML = `<div class="empty">${connected ? (pr ? `Reading your book reader… ${pr[0]} / ${pr[1]} scanned<div class="bar"><i style="width:${Math.round(100*pr[0]/Math.max(1,pr[1]))}%"></i></div>` : "Reading your book reader…") : "<b>Plug in your book reader</b> and tap <b>Connect</b> on it.<br>bookshelf reads your books automatically. Nothing on the book reader changes until you click “Apply to book reader”.<div class=\"demoline\"><div class=\"q\">No book reader with you?</div><a href=\"#\" id=\"demoBtn\" title=\"Free programming books on a pretend book reader. Your own library isn't touched.\">Try it with sample books →</a><span class=\"or\">or</span><a href=\"https://standardebooks.org/ebooks\" target=\"_blank\" rel=\"noopener\" class=\"textlink\" title=\"Free, public-domain classics with good covers. Download the book reader file (.kepub.epub), plug in your book reader and drop the file on this page.\">get a free book from Standard Ebooks ↗</a></div>"}</div>`;
+    $("#grid").innerHTML = `<div class="empty">${connected ? (pr ? `Reading your book reader… ${pr[0]} / ${pr[1]} scanned<div class="bar"><i style="width:${Math.round(100*pr[0]/Math.max(1,pr[1]))}%"></i></div>` : "Reading your book reader…") : "<b>Plug in your book reader</b> and tap <b>Connect</b> on it.<br>bookshelf reads your books automatically. Nothing on the book reader changes until you click “Apply to book reader”.<div class=\"freebook\"><a href=\"https://standardebooks.org/ebooks\" target=\"_blank\" rel=\"noopener\" class=\"textlink\" title=\"Free, public-domain classics with good covers. Download the book reader file (.kepub.epub), plug in your book reader and drop the file on this page.\">Get a free book from Standard Ebooks ↗</a></div>"}</div>`;
     $("#tabs").innerHTML = ""; return;
   }
   if (tab==="changes") {
@@ -83,10 +83,8 @@ let lastStatus = {};
 function status(s){
   const hadProgress = !!lastStatus.progress; lastStatus = s;
   if (!books.length && (s.progress || hadProgress)) render();
-  connected = s.connected; $("#readerPath").textContent = s.demo ? "Demo book reader · sample books" : (s.reader || "");
-  $("#demoBar").style.display = s.demo ? "" : "none";
-  $("#demoBar").innerHTML = s.demo ? (s.real_reader_plugged ? "<b>Your book reader is plugged in.</b> Click <b>Exit demo</b> to see your own books." : "<b>Demo mode</b> – free sample books on a pretend book reader. Try anything: your own Kobo and library aren't touched. Click <b>Exit demo</b> when you're done.") : "";
-  $("#exitDemoBtn").style.display = s.demo ? "" : "none"; $("#readerPath").style.display = s.connected ? "" : "none";
+  connected = s.connected; $("#readerPath").textContent = s.reader || "";
+  $("#readerPath").style.display = s.connected ? "" : "none";
   $("#dot").className = "dot" + (s.busy ? " busy" : s.connected ? " on" : "");
   const pend = books.filter(b=>b.pending).length;
   $("#readerText").textContent = s.busy ? s.busy + (s.progress ? ` ${s.progress[0]} / ${s.progress[1]} scanned` : "")
@@ -101,7 +99,7 @@ function status(s){
   $("#syncBtn").textContent = pend ? `Apply to book reader (${pend})` : "Apply to book reader";
   $("#syncBtn").className = "sync" + (pend && s.connected ? " go" : "");
   $("#resetBtn").style.display = !s.connected && books.length ? "" : "none";
-  $("#ejectBtn").style.display = s.connected && !s.demo ? "" : "none";
+  $("#ejectBtn").style.display = s.connected ? "" : "none";
   $("#ejectBtn").disabled = !!s.busy;
   $("#syncBtn").title = !pend ? "No changes to apply" : s.connected ? "Copy your new books and cover changes to the book reader (originals are backed up, every copy is checked)" : "Plug in the book reader to apply your changes";
   $("#addBtn").disabled = !s.connected;
@@ -216,14 +214,6 @@ $("#delBtn").onclick = async () => {
   if (j.removed) closePanel();
   await load();
 };
-async function setDemo(on){
-  showErr(""); $("#msg").innerHTML = `<span class="muted">${on ? "Starting the demo…" : "Leaving the demo…"}</span>`;
-  const r = await fetch("/api/demo", {method:"POST", headers:{"Content-Type":"application/json","X-Bookshelf":"1"}, body:JSON.stringify({on})});
-  if (!r.ok) { showErr((await r.json()).error); return; }
-  closePanel(); books = []; tab = "all";
-}
-$("#exitDemoBtn").onclick = () => setDemo(false);
-$("#grid").addEventListener("click", e => { if (e.target.id === "demoBtn") { e.preventDefault(); setDemo(true); } });
 $("#grid").onclick = e => { const c = e.target.closest(".card"); if (c) openPanel(c.dataset.id); };
 $("#tabs").onclick = e => { const t = e.target.closest("button"); if (!t) return; tab = t.dataset.t; render(); };
 $("#status").onchange = render; $("#search").oninput = render;
