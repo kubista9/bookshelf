@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import glob
 import hashlib
 import io
 import json
@@ -9,9 +8,6 @@ import os
 import posixpath
 import re
 import shutil
-import sqlite3
-import sys
-import tempfile
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -19,6 +15,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 import xml.etree.ElementTree as ET
+
+from .readers import KoboReader, ReaderAdapter
 
 OPF_NS = "http://www.idpf.org/2007/opf"
 DC_NS = "http://purl.org/dc/elements/1.1/"
@@ -30,9 +28,7 @@ ET.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
 ET.register_namespace("calibre", "http://calibre.kovidgoyal.net/2009/metadata")
 
 
-BOOK_EXTS = (".epub", ".pdf", ".mobi", ".azw3")
 IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif"}
-READ_STATUS = {0: "unread", 1: "reading", 2: "finished"}
 USER_AGENT = "bookshelf/0.2 (personal ebook tool)"
 SMALL_COVER_PX = 200
 
@@ -391,129 +387,11 @@ def _clean(v):
 
 
 
-def content_id(rel: str) -> str:
-    return unicodedata.normalize("NFC", "file:///mnt/onboard/" + rel.replace(os.sep, "/"))
-
-
-LINUX_MOUNTS = ("/media/*/KOBOeReader", "/run/media/*/KOBOeReader", "/media/KOBOeReader")
-
-
-def find_reader() -> str | None:
-    found = None
-    if sys.platform == "darwin":
-        found = "/Volumes/KOBOeReader"
-    elif sys.platform == "win32":
-        import ctypes
-        k = ctypes.windll.kernel32
-        old = k.SetErrorMode(1)
-        try:
-            mask = k.GetLogicalDrives()
-            for i in range(26):
-                if mask >> i & 1:
-                    root = f"{chr(65 + i)}:\\"
-                    label = ctypes.create_unicode_buffer(261)
-                    if k.GetVolumeInformationW(root, label, 261, None, None, None, None, 0) \
-                            and label.value.lower() == "koboereader":
-                        found = root
-                        break
-        finally:
-            k.SetErrorMode(old)
-    else:
-        found = next(iter(sorted(m for p in LINUX_MOUNTS for m in glob.glob(p))), None)
-    return found if found and os.path.isdir(os.path.join(found, ".kobo")) else None
-
-
-def find_books(reader: Path) -> list[str]:
-    out = []
-    for dirpath, dirnames, filenames in os.walk(reader):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-        for f in filenames:
-            if f.lower().endswith(BOOK_EXTS) and not f.startswith("."):
-                out.append(os.path.relpath(os.path.join(dirpath, f), reader).replace(os.sep, "/"))
-    return sorted(out)
-
-
-def backup_reader_db(reader: Path, workspace: Path) -> Path | None:
-    db = reader / ".kobo" / "KoboReader.sqlite"
-    if not db.exists():
-        return None
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    dest = workspace / "backups" / stamp
-    dest.mkdir(parents=True, exist_ok=True)
-    for suffix in ("", "-wal", "-shm"):
-        p = Path(str(db) + suffix)
-        if p.exists():
-            shutil.copy2(p, dest / p.name)
-    return dest / db.name
-
-
-def _columns(con, table) -> set[str]:
-    try:
-        return {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
-    except sqlite3.Error:
-        return set()
-
-
-def read_reading_state(db_copy: Path) -> dict[str, dict]:
-    tmpdir = Path(tempfile.mkdtemp())
-    for p in db_copy.parent.glob(db_copy.name + "*"):
-        shutil.copy2(p, tmpdir / p.name)
-    con = sqlite3.connect(tmpdir / db_copy.name)
-    state: dict[str, dict] = {}
-    try:
-        cols = _columns(con, "content")
-        want = [c for c in ("ContentID", "Title", "Attribution", "ReadStatus", "___PercentRead",
-                            "DateLastRead", "ChapterIDBookmarked", "ImageId", "___NumPages", "Publisher",
-                            "ISBN", "Language", "Description") if c in cols]
-        if "ContentID" in want:
-            q = f"SELECT {', '.join(want)} FROM content WHERE ContentType = 6 OR ContentType = '6'"
-            for row in con.execute(q):
-                r = dict(zip(want, row))
-                state[unicodedata.normalize("NFC", r["ContentID"])] = {
-                    "reader_title": r.get("Title"),
-                    "reader_author": r.get("Attribution"),
-                    "status": READ_STATUS.get(r.get("ReadStatus") or 0, str(r.get("ReadStatus"))),
-                    "percent": r.get("___PercentRead") or 0,
-                    "last_read": r.get("DateLastRead"),
-                    "position": r.get("ChapterIDBookmarked"),
-                    "image_id": r.get("ImageId"),
-                    "reader_pages": r.get("___NumPages") or None,
-                    "reader_publisher": r.get("Publisher"),
-                    "isbn": r.get("ISBN"),
-                    "language": r.get("Language"),
-                    "description": r.get("Description"),
-                    "annotations": [],
-                    "collections": [],
-                }
-        bcols = _columns(con, "Bookmark")
-        if {"VolumeID"} <= bcols:
-            fields = [c for c in ("VolumeID", "Text", "Annotation", "DateCreated", "Type") if c in bcols]
-            for row in con.execute(f"SELECT {', '.join(fields)} FROM Bookmark"):
-                r = dict(zip(fields, row))
-                vid = unicodedata.normalize("NFC", r["VolumeID"] or "")
-                if vid in state:
-                    state[vid]["annotations"].append(
-                        {k: r.get(k) for k in ("Text", "Annotation", "DateCreated", "Type") if k in r})
-        scols = _columns(con, "ShelfContent")
-        if {"ShelfName", "ContentId"} <= scols:
-            q = "SELECT ShelfName, ContentId FROM ShelfContent"
-            if "_IsDeleted" in scols:
-                q += " WHERE _IsDeleted = 'false' OR _IsDeleted = 0"
-            for name, cid in con.execute(q):
-                cid = unicodedata.normalize("NFC", cid or "")
-                if cid in state:
-                    state[cid]["collections"].append(name)
-    finally:
-        con.close()
-        shutil.rmtree(tmpdir, ignore_errors=True)
-    return state
-
-
-
 class Library:
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, adapter: ReaderAdapter | None = None):
         self.ws = Path(workspace)
+        self.adapter = adapter or KoboReader()
         self.ws.mkdir(parents=True, exist_ok=True)
         self.file = self.ws / "library.json"
         self.data = json.loads(self.file.read_text()) if self.file.exists() else {"books": {}}
@@ -574,16 +452,16 @@ class Library:
 
     def import_from_reader(self, reader: Path, copy_files: bool = True, progress=None) -> dict:
         reader = Path(reader)
-        db_backup = backup_reader_db(reader, self.ws)
-        state = read_reading_state(db_backup) if db_backup else {}
-        found = find_books(reader)
+        db_backup = self.adapter.backup_reading_data(reader, self.ws)
+        state = self.adapter.read_reading_state(db_backup) if db_backup else {}
+        found = self.adapter.list_books(reader)
         added = updated = 0
         for i, rel in enumerate(found):
             if progress:
                 progress(i, len(found))
             bid = hashlib.sha1(rel.encode()).hexdigest()[:12]
             src = reader / rel
-            cid = content_id(rel)
+            cid = self.adapter.book_id(rel)
             r = state.get(cid) or {}
             is_pdf = rel.lower().endswith(".pdf")
             is_mobi = rel.lower().endswith((".mobi", ".azw3"))
@@ -647,7 +525,7 @@ class Library:
             }
             if b["info"]["isbn"] and len(b["info"]["isbn"]) not in (10, 13):
                 b["info"]["isbn"] = None
-            thumb = self._find_reader_thumb(reader, r.get("image_id"))
+            thumb = self.adapter.find_thumbnail(reader, r.get("image_id"))
             if thumb:
                 shutil.copyfile(thumb, d / "reader_thumb.tmp")
                 os.replace(d / "reader_thumb.tmp", d / "reader_thumb.jpg")
@@ -657,7 +535,8 @@ class Library:
                 b["reader_check"] = self.check_reader_thumb(bid)
             except Exception as e:
                 b["reader_check"] = [f"check failed: {e}"]
-        self.data["last_import"] = {"reader": str(reader), "at": datetime.now().isoformat(timespec="seconds"),
+        self.data["last_import"] = {"reader": str(reader), "reader_type": self.adapter.id,
+                                    "at": datetime.now().isoformat(timespec="seconds"),
                                     "db_backup": str(db_backup) if db_backup else None,
                                     "books_on_device": len(found)}
         self.save()
@@ -770,14 +649,6 @@ class Library:
         self.save()
         return out
 
-    @staticmethod
-    def _find_reader_thumb(reader: Path, image_id: str | None, kind: str = "N3_LIBRARY_FULL") -> Path | None:
-        if not image_id:
-            return None
-        import glob
-        hits = glob.glob(str(reader / ".kobo-images" / "*" / "*" / f"{glob.escape(image_id)} - {kind}.parsed"))
-        return Path(hits[0]) if hits else None
-
     def reader_thumb_file(self, bid: str) -> Path | None:
         p = self.book_dir(bid) / "reader_thumb.jpg"
         return p if p.exists() and self.books[bid].get("reader_thumb") else None
@@ -804,20 +675,13 @@ class Library:
         return why
 
     def redraw_on_reader(self, bid: str) -> int:
-        import glob
         reader = Path(self.data["last_import"]["reader"])
-        if not (reader / ".kobo").exists():
+        if not self.adapter.is_connected(reader):
             raise FileNotFoundError("connect the book reader first")
         iid = (self.books[bid].get("reading") or {}).get("image_id")
         if not iid:
             raise ValueError("the book reader has no record of this book")
-        moved = 0
-        for f in glob.glob(str(reader / ".kobo-images" / "*" / "*" / f"{glob.escape(iid)} - *")):
-            rel = Path(f).relative_to(reader)
-            dst = reader / ".bookshelf-thumb-backup" / datetime.now().strftime("%Y%m%d-%H%M%S") / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(f, dst)
-            moved += 1
+        moved = self.adapter.invalidate_thumbnail(reader, iid)
         self.books[bid]["redraw_requested"] = datetime.now().isoformat(timespec="seconds")
         self.books[bid]["reader_thumb"] = False
         self.books[bid]["reader_check"] = ["not drawn yet"]
@@ -889,7 +753,7 @@ class Library:
         import hashlib, time
         b = self.books[bid]
         reader = Path(self.data["last_import"]["reader"])
-        if not (reader / ".kobo").exists():
+        if not self.adapter.is_connected(reader):
             raise FileNotFoundError("connect the book reader first")
         rel = b["device_path"]
         out, dst = self.ws / "out" / rel, reader / rel
@@ -1053,7 +917,7 @@ class Library:
     def delete_from_reader(self, bid: str) -> str:
         b = self.books[bid]
         reader = Path(self.data["last_import"]["reader"])
-        if not (reader / ".kobo").exists():
+        if not self.adapter.is_connected(reader):
             raise FileNotFoundError("connect the book reader first")
         rel = b["device_path"]
         src, keep = reader / rel, self.ws / "deleted" / rel
@@ -1120,7 +984,7 @@ class Library:
             est = bool(pages)
         year = re.match(r"\d{4}", meta.get("date") or "")
         self.books[bid] = {
-            "id": bid, "edited": False, "device_path": rel, "content_id": content_id(rel), "reading": None,
+            "id": bid, "edited": False, "device_path": rel, "content_id": self.adapter.book_id(rel), "reading": None,
             "format": "pdf" if is_pdf else "epub",
             "filename_title": fn_title, "filename_authors": fn_authors, "title": title, "authors": authors,
             "file_title": meta["title"], "file_authors": meta["authors"], "file_cover": meta.get("cover"),
@@ -1169,7 +1033,7 @@ class Library:
 
     def sync(self, only: str | None = None) -> dict:
         reader = Path(self.data["last_import"]["reader"])
-        if not (reader / ".kobo").exists():
+        if not self.adapter.is_connected(reader):
             return {"skipped": "book reader not connected"}
         res = {"new_cover": 0, "restored": 0, "errors": []}
         for bid, b in list(self.books.items()):

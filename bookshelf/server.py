@@ -117,7 +117,7 @@ def sync_now(lib: core.Library, reader: str, full_import: bool, apply: bool = Fa
             bump()
 
 
-def eject() -> tuple[int, dict]:
+def eject(adapter: core.ReaderAdapter) -> tuple[int, dict]:
     import os
     import subprocess
     import sys
@@ -151,7 +151,7 @@ def eject() -> tuple[int, dict]:
                     break
             if sys.platform == "win32" and not err:
                 for _ in range(20):
-                    if not (Path(reader) / ".kobo").exists():
+                    if not adapter.is_connected(Path(reader)):
                         break
                     time.sleep(0.5)
                 else:
@@ -213,17 +213,17 @@ def watch_reader(lib: core.Library, auto: bool):
     first = True
     while True:
         if STATE["demo"]:
-            real = core.find_reader() is not None
+            real = lib.adapter.find_connected() is not None
             if real != STATE["real_reader_plugged"]:
                 STATE["real_reader_plugged"] = real
                 bump()
         if auto:
-            found = core.find_reader()
+            found = lib.adapter.find_connected()
             if found:
-                STATE["reader"] = found
+                STATE["reader"] = str(found)
             connected = found is not None
         else:
-            connected = (Path(STATE["reader"]) / ".kobo").exists()
+            connected = lib.adapter.is_connected(Path(STATE["reader"]))
         if connected != STATE["connected"]:
             STATE["connected"] = connected
             bump()
@@ -371,7 +371,7 @@ def make_handler(lib: core.Library):
                 threading.Thread(target=switch_demo, args=(on,), daemon=True).start()
                 return self._send(200, {"switching": True})
             if urllib.parse.urlparse(self.path).path == "/api/eject":
-                return self._send(*eject())
+                return self._send(*eject(lib.adapter))
             if urllib.parse.urlparse(self.path).path == "/api/reset":
                 if STATE["connected"]:
                     return self._send(409, {"error": "Eject the book reader first"})
@@ -482,7 +482,7 @@ def serve(lib: core.Library, port: int = 8765, reader: str | None = None, open_b
                 webbrowser.open(url)
             return
     auto = reader is None
-    STATE["reader"] = reader or core.find_reader() or ""
+    STATE["reader"] = reader or str(lib.adapter.find_connected() or "")
     STATE["missing"] = missing_parts()
     tried_key = ",".join(STATE["missing"])
     if STATE["missing"] and os.environ.get("BOOKSHELF_TRIED_INSTALL") != tried_key:
