@@ -124,5 +124,22 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(dst.read_bytes(), b"new")
         self.assertEqual(list(self.root.glob(".bookshelf-*.tmp")), [])
 
+    def test_converted_name_never_overwrites(self):
+        reader = self.root / "reader"
+        reader.mkdir()
+        (reader / "A. B.pdf").write_bytes(b"one")
+        (reader / "A. B (converted).pdf").write_bytes(b"two")
+        src = self.root / "c.pdf"
+        src.write_bytes(b"three")
+        lib = Library(self.root / "lib")
+        lib.data["last_import"] = {"reader": str(reader)}
+        lib.books["x"] = {"conversions": {"pdf": {"file": str(src), "reader_path": "A. B.pdf", "sent": None}}}
+        self.assertEqual(lib.send_conversion("x", "pdf"), "A. B (converted 2).pdf")
+        self.assertEqual((reader / "A. B (converted 2).pdf").read_bytes(), b"three")
+        self.assertEqual((reader / "A. B.pdf").read_bytes(), b"one")
+        self.assertEqual((reader / "A. B (converted).pdf").read_bytes(), b"two")
+        self.assertEqual(lib.books["x"]["conversions"]["pdf"]["reader_path"], "A. B (converted 2).pdf")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -509,7 +509,8 @@ class Library:
             self.save()
             return "original already on the book reader"
         _copy_checked(orig, dst)
-        self.redraw_on_reader(bid)
+        if (b.get("reading") or {}).get("image_id"):
+            self.redraw_on_reader(bid)
         self.save()
         return "original restored"
 
@@ -547,9 +548,14 @@ class Library:
         src, rel = Path(c["file"]), c["reader_path"]
         dst = reader / rel
         if dst.exists() and _md5(dst) != _md5(src):
-            stem, dot, ext = rel.partition(".")
-            rel = f"{stem} (converted).{ext}" if dot else rel + " (converted)"
-            dst = reader / rel
+            stem, ext = posixpath.splitext(rel)
+            n = 1
+            while True:
+                rel = f"{stem} (converted{'' if n == 1 else f' {n}'}){ext}"
+                dst = reader / rel
+                if not dst.exists() or _md5(dst) == _md5(src):
+                    break
+                n += 1
         _copy_checked(src, dst)
         c["sent"], c["reader_path"] = datetime.now().isoformat(timespec="seconds"), rel
         self.save()
