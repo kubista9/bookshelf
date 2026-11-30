@@ -94,8 +94,10 @@ def sync_now(lib: Library, reader: str, full_import: bool, apply: bool = False):
         bump()
         try:
             if full_import:
-                lib.import_from_reader(Path(reader), progress=lambda d, t: STATE.update(progress=[d, t]))
+                n = lib.import_from_reader(Path(reader), progress=lambda d, t: STATE.update(progress=[d, t]))["removed"]
                 STATE["progress"] = None
+                if n:
+                    bump(f"{n} {'book is' if n == 1 else 'books are'} no longer on your book reader, so bookshelf stopped showing {'it' if n == 1 else 'them'}.")
                 lib.auto_mark()
             if apply and any(lib.pending(bid) for bid in lib.books):
                 STATE["busy"] = "Copying covers to your book reader…"
