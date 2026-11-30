@@ -198,12 +198,23 @@ class Library:
                 b["reader_check"] = self.check_reader_thumb(bid)
             except Exception as e:
                 b["reader_check"] = [f"check failed: {e}"]
+        removed = 0
+        if found and db_backup:
+            on_reader = {unicodedata.normalize("NFC", x) for x in found}
+            for bid, b in list(self.books.items()):
+                nb = b.get("new_book")
+                if nb and not nb.get("sent"):
+                    continue
+                if unicodedata.normalize("NFC", b.get("device_path") or "") not in on_reader:
+                    shutil.rmtree(self.book_dir(bid), ignore_errors=True)
+                    del self.books[bid]
+                    removed += 1
         self.data["last_import"] = {"reader": str(reader), "reader_type": self.adapter.id,
                                     "at": datetime.now().isoformat(timespec="seconds"),
                                     "db_backup": str(db_backup) if db_backup else None,
                                     "books_on_device": len(found)}
         self.save()
-        return {"added": added, "updated": updated, "db_backup": str(db_backup) if db_backup else None,
+        return {"added": added, "updated": updated, "removed": removed, "db_backup": str(db_backup) if db_backup else None,
                 "books": len(found), "pdf": sum(1 for x in found if x.lower().endswith(".pdf"))}
 
     def _cover_is_small(self, bid: str) -> bool:

@@ -11,6 +11,7 @@ from unittest import mock
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
+import make_mock_kobo
 from bookshelf import convert
 from bookshelf.library import Library, _copy_checked
 from bookshelf.server import make_handler
@@ -84,6 +85,24 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual((lib.ws / "originals/b.epub").read_bytes(), b"old")
         self.assertEqual((reader / "b.epub").read_bytes(), b"new")
         self.assertEqual(list(lib.ws.rglob("*tmp")), [])
+
+    def test_vanished_books_removed(self):
+        reader = self.root / "reader"
+        reader.mkdir()
+        make_mock_kobo.main(reader)
+        lib = Library(self.root / "lib")
+        lib.import_from_reader(reader)
+        gone = next(b for b in lib.books.values() if b["format"] == "epub")
+        (reader / gone["device_path"]).unlink()
+        total = len(lib.books)
+        self.assertEqual(lib.import_from_reader(reader)["removed"], 1)
+        self.assertNotIn(gone["id"], lib.books)
+        self.assertFalse(lib.book_dir(gone["id"]).exists())
+        empty = self.root / "empty"
+        (empty / ".kobo").mkdir(parents=True)
+        shutil.copy(reader / ".kobo/KoboReader.sqlite", empty / ".kobo")
+        self.assertEqual(lib.import_from_reader(empty)["removed"], 0)
+        self.assertEqual(len(lib.books), total - 1)
 
     def test_interrupted_copy(self):
         src, dst = self.root / "src", self.root / "dst"
