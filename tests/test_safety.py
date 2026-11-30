@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from bookshelf import convert
-from bookshelf.library import Library
+from bookshelf.library import Library, _copy_checked
 from bookshelf.server import make_handler
 
 
@@ -74,7 +74,7 @@ class SafetyTests(unittest.TestCase):
 
         def truncated(src, dst):
             Path(dst).write_bytes(b"o")
-        with mock.patch.object(shutil, "copy2", truncated):
+        with mock.patch.object(shutil, "copyfile", truncated):
             with self.assertRaises(IOError):
                 lib.send_to_reader("x")
         self.assertEqual((reader / "b.epub").read_bytes(), b"old")
@@ -83,8 +83,27 @@ class SafetyTests(unittest.TestCase):
         lib.send_to_reader("x")
         self.assertEqual((lib.ws / "originals/b.epub").read_bytes(), b"old")
         self.assertEqual((reader / "b.epub").read_bytes(), b"new")
-        self.assertEqual(list(lib.ws.rglob("*.tmp")), [])
+        self.assertEqual(list(lib.ws.rglob("*tmp")), [])
 
+    def test_interrupted_copy(self):
+        src, dst = self.root / "src", self.root / "dst"
+        src.write_bytes(b"new")
+        dst.write_bytes(b"old")
+        with mock.patch.object(shutil, "copyfile", lambda s, d: Path(d).write_bytes(b"n")):
+            with self.assertRaises(IOError):
+                _copy_checked(src, dst)
+        self.assertEqual(dst.read_bytes(), b"old")
+        _copy_checked(src, dst)
+        self.assertEqual(dst.read_bytes(), b"new")
+        self.assertEqual(list(self.root.glob(".bookshelf-*.tmp")), [])
+
+    def test_accented_name_replaced_in_place(self):
+        src, dst = self.root / "src", self.root / "Exupéry.epub"
+        src.write_bytes(b"new")
+        dst.write_bytes(b"old")
+        _copy_checked(src, dst)
+        self.assertEqual(dst.read_bytes(), b"new")
+        self.assertEqual(list(self.root.glob(".bookshelf-*.tmp")), [])
 
 if __name__ == "__main__":
     unittest.main()

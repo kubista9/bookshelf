@@ -8,6 +8,7 @@ import os
 import posixpath
 import re
 import shutil
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,31 @@ from .titles import JUNK_PUBLISHER, _clean, _fuller_authors, clean_author, title
 
 SMALL_COVER_PX = 200
 CHARS_PER_PAGE = 1800
+
+
+def _md5(p) -> str:
+    for _ in range(5):
+        try:
+            return hashlib.md5(Path(p).read_bytes()).hexdigest()
+        except FileNotFoundError:
+            time.sleep(1)
+    raise FileNotFoundError(p)
+
+
+def _copy_checked(src, dst) -> None:
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists() and not dst.name.isascii():
+        shutil.copyfile(src, dst)
+        if _md5(dst) != _md5(src):
+            raise IOError(f"the copy of {dst.name} did not verify")
+        return
+    tmp = dst.parent / f".bookshelf-{os.getpid()}.tmp"
+    shutil.copyfile(src, tmp)
+    if _md5(tmp) != _md5(src):
+        tmp.unlink(missing_ok=True)
+        raise IOError(f"the copy of {dst.name} did not verify")
+    os.replace(tmp, dst)
 
 
 class Library:
@@ -387,7 +413,6 @@ class Library:
         return self.build(bid)
 
     def send_to_reader(self, bid: str) -> str:
-        import hashlib, time
         b = self.books[bid]
         reader = Path(self.data["last_import"]["reader"])
         if not self.adapter.is_connected(reader):
@@ -396,29 +421,14 @@ class Library:
         out, dst = self.ws / "out" / rel, reader / rel
         if not out.exists():
             raise ValueError("build the fixed book first")
-
-        def md5(p):
-            for _ in range(5):
-                try:
-                    return hashlib.md5(Path(p).read_bytes()).hexdigest()
-                except FileNotFoundError:
-                    time.sleep(1)
-            raise FileNotFoundError(p)
-        if md5(dst) == md5(out):
+        if _md5(dst) == _md5(out):
             b["sent"] = b.get("sent") or datetime.now().isoformat(timespec="seconds")
             self.save()
             return "already on the book reader"
         orig = self.ws / "originals" / rel
         if not orig.exists():
-            orig.parent.mkdir(parents=True, exist_ok=True)
-            tmp = orig.with_name(orig.name + ".tmp")
-            shutil.copy2(dst, tmp)
-            if md5(tmp) != md5(dst):
-                raise IOError("the backup of the original did not verify, so the book was not changed")
-            os.replace(tmp, orig)
-        shutil.copyfile(out, dst)
-        if md5(dst) != md5(out):
-            raise IOError("copy on the book reader does not match; the original is in " + str(orig))
+            _copy_checked(dst, orig)
+        _copy_checked(out, dst)
         if (b.get("reading") or {}).get("image_id"):
             self.redraw_on_reader(bid)
         b["sent"] = datetime.now().isoformat(timespec="seconds")
@@ -473,7 +483,6 @@ class Library:
         return out
 
     def restore_original(self, bid: str) -> str:
-        import hashlib
         b = self.books[bid]
         reader = Path(self.data["last_import"]["reader"])
         rel = b["device_path"]
@@ -485,13 +494,10 @@ class Library:
         if not orig.exists():
             self.save()
             return "original already on the book reader"
-        md5 = lambda p: hashlib.md5(Path(p).read_bytes()).hexdigest()
-        if md5(dst) == md5(orig):
+        if _md5(dst) == _md5(orig):
             self.save()
             return "original already on the book reader"
-        shutil.copyfile(orig, dst)
-        if md5(dst) != md5(orig):
-            raise IOError("restoring the original did not verify")
+        _copy_checked(orig, dst)
         self.redraw_on_reader(bid)
         self.save()
         return "original restored"
@@ -524,21 +530,16 @@ class Library:
         return [t for t, c in (self.books[bid].get("conversions") or {}).items() if not c.get("sent")]
 
     def send_conversion(self, bid: str, target: str) -> str:
-        import hashlib
         b = self.books[bid]
         c = b["conversions"][target]
         reader = Path(self.data["last_import"]["reader"])
         src, rel = Path(c["file"]), c["reader_path"]
         dst = reader / rel
-        md5 = lambda p: hashlib.md5(Path(p).read_bytes()).hexdigest()
-        if dst.exists() and md5(dst) != md5(src):
+        if dst.exists() and _md5(dst) != _md5(src):
             stem, dot, ext = rel.partition(".")
             rel = f"{stem} (converted).{ext}" if dot else rel + " (converted)"
             dst = reader / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
-        if md5(dst) != md5(src):
-            raise IOError("the converted copy on the book reader does not match")
+        _copy_checked(src, dst)
         c["sent"], c["reader_path"] = datetime.now().isoformat(timespec="seconds"), rel
         self.save()
         return rel
@@ -562,13 +563,9 @@ class Library:
             raise FileNotFoundError("connect the book reader first")
         rel = b["device_path"]
         src, keep = reader / rel, self.ws / "deleted" / rel
-        md5 = lambda p: hashlib.md5(Path(p).read_bytes()).hexdigest()
         if src.exists():
-            keep.parent.mkdir(parents=True, exist_ok=True)
-            if not keep.exists() or md5(keep) != md5(src):
-                shutil.copy2(src, keep)
-            if md5(keep) != md5(src):
-                raise IOError("the safety copy did not verify, so the book was not deleted")
+            if not keep.exists() or _md5(keep) != _md5(src):
+                _copy_checked(src, keep)
             src.unlink()
         shutil.rmtree(self.book_dir(bid), ignore_errors=True)
         del self.books[bid]
@@ -653,12 +650,11 @@ class Library:
         nb = b["new_book"]
         reader = Path(self.data["last_import"]["reader"])
         src, dst = Path(nb["file"]), reader / b["device_path"]
-        md5 = lambda p: hashlib.md5(Path(p).read_bytes()).hexdigest()
-        if dst.exists() and md5(dst) != nb["md5"]:
+        if dst.exists() and _md5(dst) != nb["md5"]:
             raise IOError(f"another file called {b['device_path']} is on the book reader now; it was not replaced")
         if not dst.exists():
-            shutil.copyfile(src, dst)
-        if md5(dst) != nb["md5"]:
+            _copy_checked(src, dst)
+        if _md5(dst) != nb["md5"]:
             raise IOError("the copy on the book reader does not match")
         nb["sent"] = datetime.now().isoformat(timespec="seconds")
         self.save()
