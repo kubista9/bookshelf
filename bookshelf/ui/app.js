@@ -94,7 +94,7 @@ function status(s){
   const miss = s.missing || [];
   $("#missing").style.display = miss.length ? "" : "none";
   const what = {"pypdf": "read your PDFs", "Pillow": "make covers"};
-  $("#missing").innerHTML = miss.length ? `<b>bookshelf can't ${miss.map(m => what[m] || m).join(" or ")} yet</b> – a helper is missing on this Mac (${miss.join(", ")}) and installing it automatically didn't work. In Terminal, run <code>python3 -m pip install --user ${miss.join(" ")}</code> and bookshelf restarts by itself.` : "";
+  $("#missing").innerHTML = miss.length ? `<b>bookshelf can't ${miss.map(m => what[m] || m).join(" or ")} yet</b> – a helper is missing on this computer (${miss.join(", ")}) and installing it automatically didn't work. In Terminal, run <code>python3 -m pip install --user ${miss.join(" ")}</code> and bookshelf restarts by itself.` : "";
   $("#syncBtn").disabled = !s.connected || !!s.busy || !pend;
   $("#syncBtn").textContent = pend ? `Apply to book reader (${pend})` : "Apply to book reader";
   $("#syncBtn").className = "sync" + (pend && s.connected ? " go" : "");
