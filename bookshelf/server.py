@@ -300,7 +300,7 @@ def make_handler(lib: Library):
                 except Exception as e:
                     return self._send(400, {"error": str(e)})
                 return self._send(200, {"removed": True})
-            m = re.fullmatch(r"/api/books/(\w+)/upload-cover", urllib.parse.urlparse(self.path).path)
+            m = re.fullmatch(r"/api/books/(\w+)/upload-cover", path)
             if m and m.group(1) in lib.books:
                 bid = m.group(1)
                 try:
@@ -324,9 +324,9 @@ def make_handler(lib: Library):
                     return self._send(400, {"error": f"couldn't use that image ({e})"})
                 return self._send(200, book_view(lib, lib.books[bid]))
             body = json.loads(raw or b"{}")
-            if urllib.parse.urlparse(self.path).path == "/api/eject":
+            if path == "/api/eject":
                 return self._send(*eject(lib.adapter))
-            if urllib.parse.urlparse(self.path).path == "/api/reset":
+            if path == "/api/reset":
                 if STATE["connected"]:
                     return self._send(409, {"error": "Eject the book reader first"})
                 import shutil
@@ -338,12 +338,12 @@ def make_handler(lib: Library):
                     STATE.update(last_sync=None, message="All bookshelf data was removed.")
                     bump()
                 return self._send(200, {"reset": True})
-            if urllib.parse.urlparse(self.path).path == "/api/sync":
+            if path == "/api/sync":
                 if not STATE["connected"]:
                     return self._send(409, {"error": "Plug in the book reader first"})
                 threading.Thread(target=sync_now, args=(lib, STATE["reader"], False, True), daemon=True).start()
                 return self._send(200, {"started": True})
-            m = re.fullmatch(r"/api/books/(\w+)/convert", urllib.parse.urlparse(self.path).path)
+            m = re.fullmatch(r"/api/books/(\w+)/convert", path)
             if m and m.group(1) in lib.books:
                 bid = m.group(1)
                 STATE["busy"] = "Converting…"
@@ -358,7 +358,7 @@ def make_handler(lib: Library):
                     STATE["busy"] = None
                     bump()
                 return self._send(200, book_view(lib, lib.books[bid]))
-            m = re.fullmatch(r"/api/books/(\w+)/online-cover", urllib.parse.urlparse(self.path).path)
+            m = re.fullmatch(r"/api/books/(\w+)/online-cover", path)
             if m and m.group(1) in lib.books:
                 bid = m.group(1)
                 try:
@@ -374,7 +374,7 @@ def make_handler(lib: Library):
                 except Exception as e:
                     return self._send(500, {"error": str(e)})
                 return self._send(200, book_view(lib, lib.books[bid]))
-            m = re.fullmatch(r"/api/books/(\w+)/new-cover", urllib.parse.urlparse(self.path).path)
+            m = re.fullmatch(r"/api/books/(\w+)/new-cover", path)
             if not m or m.group(1) not in lib.books:
                 return self._send(404, {"error": "not found"})
             bid = m.group(1)
