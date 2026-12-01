@@ -113,7 +113,7 @@ class Library:
     def book_dir(self, bid: str) -> Path:
         return self.ws / "books" / bid
 
-    def import_from_reader(self, reader: Path, copy_files: bool = True, progress=None) -> dict:
+    def import_from_reader(self, reader: Path, progress=None) -> dict:
         reader = Path(reader)
         db_backup = self.adapter.backup_reading_data(reader, self.ws)
         state = self.adapter.read_reading_state(db_backup) if db_backup else {}
@@ -156,14 +156,13 @@ class Library:
                     title, authors = meta["title"], meta["authors"]
             else:
                 meta = read_epub(src)
-                if copy_files:
-                    dst = d / "original.epub"
-                    backup = self.ws / "originals" / rel
-                    source = backup if backup.exists() else src
-                    if not dst.exists() or (source == backup and dst.stat().st_size != backup.stat().st_size) \
-                            or (source == src and not b.get("sent") and not b.get("built")
-                                and dst.stat().st_size != src.stat().st_size):
-                        shutil.copy2(source, dst)
+                dst = d / "original.epub"
+                backup = self.ws / "originals" / rel
+                source = backup if backup.exists() else src
+                if not dst.exists() or (source == backup and dst.stat().st_size != backup.stat().st_size) \
+                        or (source == src and not b.get("sent") and not b.get("built")
+                            and dst.stat().st_size != src.stat().st_size):
+                    shutil.copy2(source, dst)
                 b.update({"file_title": meta["title"], "file_authors": meta["authors"],
                           "file_cover": meta["cover"], "epub_version": meta["version"], "error": meta["error"]})
                 b["cover_small"] = self._cover_is_small(bid) if meta["cover"] else False
@@ -194,10 +193,6 @@ class Library:
                 os.replace(d / "reader_thumb.tmp", d / "reader_thumb.jpg")
             b["reader_thumb"] = bool(thumb)
             self.books[bid] = b
-            try:
-                b["reader_check"] = self.check_reader_thumb(bid)
-            except Exception as e:
-                b["reader_check"] = [f"check failed: {e}"]
         removed = 0
         if found and db_backup:
             on_reader = {unicodedata.normalize("NFC", x) for x in found}
@@ -273,14 +268,6 @@ class Library:
         b = self.books[bid]
         return bool(self.custom_cover(bid) or b.get("file_cover") or b.get("page1_is_cover"))
 
-    def set_page1_is_cover(self, bid: str, value: bool = True):
-        b = self.books[bid]
-        b["page1_is_cover"] = value
-        c = self.custom_cover(bid)
-        if value and c:
-            os.replace(c, c.with_name("cover_unused" + c.suffix))
-        self.save()
-
     def needs_cover(self, bid: str) -> bool:
         b = self.books[bid]
         if b.get("format") == "mobi":
@@ -299,13 +286,6 @@ class Library:
         b = self.books[bid]
         self.set_cover(bid, make_text_cover(b["title"], b.get("authors") or [], self.text_cover_size(bid)),
                        ".jpg", source="text")
-
-    def update_meta(self, bid: str, title: str, authors: list[str]):
-        b = self.books[bid]
-        b["title"], b["authors"], b["edited"] = title.strip(), [x.strip() for x in authors if x.strip()], True
-        if b.get("cover_source") == "text":
-            self.make_text_cover(bid)
-        self.save()
 
     def build(self, bid: str) -> Path:
         b = self.books[bid]
@@ -327,27 +307,6 @@ class Library:
         p = self.book_dir(bid) / "reader_thumb.jpg"
         return p if p.exists() and self.books[bid].get("reader_thumb") else None
 
-    def check_reader_thumb(self, bid: str) -> list[str]:
-        b = self.books[bid]
-        f = self.reader_thumb_file(bid)
-        if not f:
-            return ["not drawn yet"]
-        from PIL import Image, ImageOps, ImageStat
-        g = Image.open(f).convert("L")
-        st = ImageStat.Stat(g)
-        mean, std = st.mean[0], st.stddev[0]
-        box = ImageOps.invert(g).point(lambda v: 255 if v > 25 else 0).getbbox()
-        fill = 0 if not box else (box[2] - box[0]) * (box[3] - box[1]) / (g.width * g.height)
-        text_cover = b.get("cover_source") == "text" and b.get("built")
-        why = []
-        if std < 12:
-            why.append("blank")
-        elif fill < 0.55 and not text_cover:
-            why.append("small picture on a white page")
-        if mean < 70 and std < 45:
-            why.append("very dark")
-        return why
-
     def redraw_on_reader(self, bid: str) -> int:
         reader = Path(self.data["last_import"]["reader"])
         if not self.adapter.is_connected(reader):
@@ -358,16 +317,8 @@ class Library:
         moved = self.adapter.invalidate_thumbnail(reader, iid)
         self.books[bid]["redraw_requested"] = datetime.now().isoformat(timespec="seconds")
         self.books[bid]["reader_thumb"] = False
-        self.books[bid]["reader_check"] = ["not drawn yet"]
         self.save()
         return moved
-
-    def set_flag(self, bid: str, flag: str | None, note: str = ""):
-        b = self.books[bid]
-        b["flag"] = flag
-        b["flag_note"] = note
-        b["flag_at"] = datetime.now().isoformat(timespec="seconds") if flag else None
-        self.save()
 
     def enrich(self, bid: str) -> dict:
         b = self.books[bid]
@@ -393,35 +344,6 @@ class Library:
             return self.make_text_cover(bid)
         self.set_cover(bid, make_banded_cover(c[0], b["title"], b.get("authors") or [],
                                               self.text_cover_size(bid)), ".jpg", source="banded")
-
-    def in_fix_list(self, bid: str) -> bool:
-        b = self.books[bid]
-        if b.get("flag") == "bad_on_reader":
-            return True
-        if b.get("flag") == "ok":
-            return False
-        if b.get("error"):
-            return False
-        fixed_at = b.get("fixed_from_list") or (b.get("built_at") if self.custom_cover(bid) else None)
-        if fixed_at:
-            return b.get("flag") == "bad_on_reader" and (b.get("flag_at") or "") > fixed_at
-        check = b.get("reader_check") or []
-        return bool(check) and check != ["not drawn yet"]
-
-    def apply_fix(self, bid: str) -> Path:
-        b = self.books[bid]
-        if b.get("format") == "pdf" and not self.cover_bytes(bid, ignore_custom=True):
-            pic = self.reader_thumb_file(bid)
-            if pic and b.get("page1_is_cover"):
-                self.set_cover(bid, make_banded_cover(pic.read_bytes(), b["title"], b.get("authors") or [],
-                                                      self.text_cover_size(bid)), ".jpg", source="banded")
-            else:
-                self.make_text_cover(bid)
-            b["page1_is_cover"] = False
-        else:
-            self.make_banded_cover(bid)
-        b["fixed_from_list"] = datetime.now().isoformat(timespec="seconds")
-        return self.build(bid)
 
     def send_to_reader(self, bid: str) -> str:
         b = self.books[bid]
@@ -685,14 +607,12 @@ class Library:
             return not b.get("sent")
         return b.get("want_new_cover") is False and bool(b.get("sent"))
 
-    def sync(self, only: str | None = None) -> dict:
+    def sync(self) -> dict:
         reader = Path(self.data["last_import"]["reader"])
         if not self.adapter.is_connected(reader):
             return {"skipped": "book reader not connected"}
         res = {"new_cover": 0, "restored": 0, "errors": []}
         for bid, b in list(self.books.items()):
-            if only and bid != only:
-                continue
             if not self.pending(bid):
                 continue
             try:
@@ -719,13 +639,6 @@ class Library:
             except Exception as e:
                 res["errors"].append(f"{b['title'][:50]}: {e}")
         return res
-
-    def use_own_cover(self, bid: str):
-        c = self.cover_bytes(bid, ignore_custom=True)
-        if not c:
-            raise ValueError("this book has no cover image inside")
-        ext = ".png" if c[1] == "image/png" else ".jpg"
-        self.set_cover(bid, c[0], ext, source="file")
 
     def needs_build(self, bid: str) -> bool:
         b = self.books[bid]
