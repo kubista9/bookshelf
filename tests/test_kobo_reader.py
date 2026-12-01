@@ -80,6 +80,17 @@ class KoboReaderTests(unittest.TestCase):
         self.assertEqual(book["annotations"][0]["Text"], "quoted text")
         self.assertEqual(book["collections"], ["Favorites"])
 
+    def test_backup_keeps_only_the_newest_twenty_folders(self) -> None:
+        names = [f"2020010{i // 10}-0000{i % 10:02d}" for i in range(22)]
+        for name in names:
+            (self.workspace / "backups" / name).mkdir(parents=True)
+        (self.workspace / "backups" / "notes").mkdir()
+
+        backup = self.adapter.backup_reading_data(self.root, self.workspace)
+
+        kept = sorted(p.name for p in (self.workspace / "backups").iterdir())
+        self.assertEqual(sorted(names[3:] + [backup.parent.name, "notes"]), kept)
+
     def test_library_import_uses_the_reader_adapter(self) -> None:
         library = Library(self.workspace, self.adapter)
 

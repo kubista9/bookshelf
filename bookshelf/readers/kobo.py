@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -22,7 +23,6 @@ class KoboReader(ReaderAdapter):
     id = "kobo"
     display_name = "Kobo"
 
-    # Finds a mounted Kobo using the same platform conventions as the original implementation.
     def find_connected(self) -> Path | None:
         found = None
         if sys.platform == "darwin":
@@ -76,6 +76,10 @@ class KoboReader(ReaderAdapter):
             source = Path(str(database) + suffix)
             if source.exists():
                 shutil.copy2(source, destination / source.name)
+        stale = sorted(p for p in destination.parent.iterdir()
+                       if p.is_dir() and re.fullmatch(r"\d{8}-\d{6}", p.name))[:-20]
+        for old in stale:
+            shutil.rmtree(old)
         return destination / database.name
 
     def read_reading_state(self, backup: Path) -> dict[str, dict]:
@@ -154,7 +158,6 @@ class KoboReader(ReaderAdapter):
         return moved
 
 
-# Reads a table shape safely because Kobo firmware versions expose different columns.
 def _columns(connection: sqlite3.Connection, table: str) -> set[str]:
     try:
         return {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
